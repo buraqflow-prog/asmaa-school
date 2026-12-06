@@ -710,8 +710,12 @@ export async function runPhase2ATests(): Promise<{ passed: number; results: stri
 
     const savedTraces = await dbInstance.getAdaptiveTraces({
       trace_id: 'TRC-POLICY-CHECK',
-    } as never);
-    const verifiedTrace = savedTraces.find((t) => t.trace_id === 'TRC-POLICY-CHECK')!;
+    });
+    assertCondition(
+      savedTraces.length === 1,
+      `Expected getAdaptiveTraces({ trace_id }) to return 1 record, got ${savedTraces.length}`
+    );
+    const verifiedTrace = savedTraces[0]!;
 
     assertCondition(
       verifiedTrace.policy_version === customPolicy.policy_version &&

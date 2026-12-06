@@ -300,6 +300,7 @@ export interface AdaptiveTraceRecord {
 }
 
 export interface AdaptiveTraceFilter {
+  trace_id?: string;
   child_id?: string;
   activity_id?: ActivityId;
   variation?: string;

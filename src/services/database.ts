@@ -1341,6 +1341,7 @@ export class DualSyncDatabase {
   ): AdaptiveTraceRecord[] {
     if (!filter) return traces;
     return traces.filter((t) => {
+      if (filter.trace_id && t.trace_id !== filter.trace_id) return false;
       if (filter.child_id && t.child_id !== filter.child_id) return false;
       if (filter.activity_id && t.activity_id !== filter.activity_id) return false;
       if (filter.variation && t.variation !== filter.variation) return false;
