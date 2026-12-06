@@ -1,4 +1,10 @@
-import { ActivityDefinition, ActivityId, LanguageLevel, ValidationResult } from '../types';
+import {
+  ActivityDefinition,
+  ActivityId,
+  LanguageLevel,
+  StepDefinition,
+  ValidationResult,
+} from '../types';
 
 export const FORBIDDEN_WORDS: string[] = [
   'توحد',
@@ -373,6 +379,58 @@ export const FALLBACK_PROMPTS: Record<ActivityId, Record<number, Record<Language
 };
 
 /**
+ * Variation-Specific Step 1 Fallbacks for Unit 3 ('ألوان' and 'حيوانات مألوفة')
+ * Ensuring 100% alignment between the target card (Green color / Rabbit animal), the prompt, and the objective.
+ */
+export const CLASSROOM_PARTICIPATION_COLORS_STEP1_FALLBACKS: Record<LanguageLevel, string[]> = {
+  1: [
+    'أَيْنَ اللَّوْنُ الأَخْضَرْ؟',
+    'لَوْنُ العُشْبِ هُوَ الأَخْـ... ضَرْ!',
+    'نُشِيرُ بِاليَدِ إِلَى البِطَاقَةِ الخَضْرَاءْ!',
+    'أَنَا أَخْتَارُ اللَّوْنَ الأَخْضَرْ.',
+    'هَذَا لَوْنٌ أَخْضَرْ أَمْ أَزْرَقْ؟',
+  ],
+  2: [
+    'مَنْ يَخْتَارُ لَنَا بِطَاقَةَ اللَّوْنِ الأَخْضَرْ؟',
+    'بَيْنَ هَذِهِ الأَلْوَانِ الجَمِيلَةْ، نَبْحَثُ عَنِ اللَّوْنِ الأَخْـ... ضَرْ!',
+    'نَمُدُّ يَدَنَا بِهُدُوءْ لِنَلْمِسَ بِطَاقَةَ اللَّوْنِ الأَخْضَرْ.',
+    'أَنَا أَنْظُرُ إِلَى الأَلْوَانْ وَأَخْتَارُ الأَخْضَرْ.',
+    'هَلْ نَلْمِسُ بِطَاقَةَ اللَّوْنِ الأَخْضَرْ أَمِ اللَّوْنِ الأَصْفَرْ؟',
+  ],
+  3: [
+    'انْظُرُوا إِلَى البِطَاقَاتْ، مَنْ يَخْتَارُ لَنَا بِطَاقَةَ اللَّوْنِ الأَخْضَرْ؟',
+    'أَمَامَنَا أَلْوَانٌ هَادِئَةْ، نَبْحَثُ مَعاً عَنْ بِطَاقَةِ اللَّوْنِ الأَخْـ... ضَرْ!',
+    'نَتَأَمَّلُ بِطَاقَاتِ الأَلْوَانِ بِهُدُوءْ وَنُشِيرُ إِلَى اللَّوْنِ الأَخْضَرْ.',
+    'أَنَا أُمَيِّزُ بِطَاقَةَ اللَّوْنِ الأَخْضَرْ وَأَخْتَارُهَا بِهُدُوءْ.',
+    'هَلْ نَخْتَارُ بِطَاقَةَ اللَّوْنِ الأَخْضَرْ أَمْ بِطَاقَةَ اللَّوْنِ الأَزْرَقْ؟',
+  ],
+};
+
+export const CLASSROOM_PARTICIPATION_ANIMALS_STEP1_FALLBACKS: Record<LanguageLevel, string[]> = {
+  1: [
+    'أَيْنَ الأَرْنَبْ؟',
+    'يَقْفِزُ بِخِفَّةٍ، هَذَا أَرْ... نَبْ!',
+    'نُشِيرُ بِاليَدِ إِلَى صُورَةِ الأَرْنَبْ!',
+    'أَنَا أُشِيرُ إِلَى الأَرْنَبِ اللَّطِيفْ.',
+    'هَذَا أَرْنَبْ أَمْ قِطَّةْ؟',
+  ],
+  2: [
+    'مَنْ يَخْتَارُ لَنَا صُورَةَ الأَرْنَبْ؟',
+    'يُحِبُّ أَكْلَ الجَزَرْ، إِنَّهُ الأَرْ... نَبْ!',
+    'نَمُدُّ يَدَنَا بِهُدُوءْ لِنَلْمِسَ بِطَاقَةَ الأَرْنَبْ.',
+    'أَنَا أَنْظُرُ إِلَى الصُّوَرْ وَأَخْتَارُ الأَرْنَبْ.',
+    'هَلْ نَلْمِسُ بِطَاقَةَ الأَرْنَبْ أَمْ بِطَاقَةَ القِطَّةْ؟',
+  ],
+  3: [
+    'انْظُرُوا إِلَى البِطَاقَاتْ، مَنْ يَخْتَارُ لَنَا صُورَةَ الأَرْنَبْ؟',
+    'بَيْنَ هَذِهِ الحَيَوَانَاتِ المَأْلُوفَةْ، نَبْحَثُ مَعاً عَنْ صُورَةِ الأَرْ... نَبْ!',
+    'نَتَأَمَّلُ الصُّوَرَ بِهُدُوءْ وَنُشِيرُ إِلَى بِطَاقَةِ الأَرْنَبْ.',
+    'أَنَا أُمَيِّزُ صُورَةَ الأَرْنَبِ اللَّطِيفْ وَأَخْتَارُهَا بِهُدُوءْ.',
+    'هَلْ نَخْتَارُ صُورَةَ الأَرْنَبْ أَمْ صُورَةَ القِطَّةِ الصَّغِيرَةْ؟',
+  ],
+};
+
+/**
  * Multi-Option Scientific Pedagogical Rationales (`SCIENTIFIC_RATIONALES`)
  * Aligned 1-to-1 with the 5 mechanics in <knowledge_base>.
  */
@@ -623,16 +681,26 @@ export function getVariedFallbackPrompt(
   activityId: ActivityId,
   stepId: number,
   languageLevel: LanguageLevel,
-  previousPrompts: string[] = []
+  previousPrompts: string[] = [],
+  variationId?: string
 ): {
   simplifiedPrompt: string;
   scientificRationale: string;
   mechanicName: string;
   optionIndex: number;
 } {
-  const options =
+  let options =
     FALLBACK_PROMPTS[activityId]?.[stepId]?.[languageLevel] ||
     FALLBACK_PROMPTS.greeting[1][1];
+
+  if (activityId === 'classroom_participation' && stepId === 1) {
+    if (variationId === 'ألوان') {
+      options = CLASSROOM_PARTICIPATION_COLORS_STEP1_FALLBACKS[languageLevel];
+    } else if (variationId === 'حيوانات مألوفة') {
+      options = CLASSROOM_PARTICIPATION_ANIMALS_STEP1_FALLBACKS[languageLevel];
+    }
+  }
+
   const rationales =
     SCIENTIFIC_RATIONALES[activityId]?.[stepId]?.[languageLevel] ||
     SCIENTIFIC_RATIONALES.greeting[1][1];
@@ -660,6 +728,22 @@ export function getVariedFallbackPrompt(
   };
 }
 
+/**
+ * Helper to look up a StepDefinition by activityId, variationId, and stepId
+ */
+export function getCurriculumStep(
+  activityId: ActivityId,
+  variationId: string,
+  stepId: number
+): StepDefinition | undefined {
+  const activity = ACTIVITIES_CURRICULUM.find((a) => a.id === activityId);
+  if (!activity) return undefined;
+  const variation =
+    activity.variations.find((v) => v.variationId === variationId) ||
+    activity.variations[0];
+  return variation?.steps.find((s) => s.step_id === stepId);
+}
+
 export const ACTIVITIES_CURRICULUM: ActivityDefinition[] = [
   {
     id: 'greeting',
@@ -667,7 +751,8 @@ export const ACTIVITIES_CURRICULUM: ActivityDefinition[] = [
     title: 'الوحدة الأولى: التحية',
     subtitle: 'تبادل التحية الهادئة مع أسماء والمعلم والزملاء',
     iconSymbol: '👋',
-    description: 'تدريب متدرج ومهيكل على إلقاء التحية وردها باللفظ أو الإشارة أو البطاقات البصرية (PECS).',
+    description:
+      'تدريب متدرج ومهيكل على إلقاء التحية وردها باللفظ أو الإشارة أو البطاقات البصرية (PECS).',
     variations: [
       {
         variationId: 'تحية الصباح',
@@ -678,11 +763,42 @@ export const ACTIVITIES_CURRICULUM: ActivityDefinition[] = [
             step_id: 1,
             title: 'الخطوة 1: إلقاء التحية الصباحية',
             defaultPrompt: 'صَبَاحُ الخَيْرِ يَا أَصْدِقَاءْ، أَهْلاً بِكُمْ فِي القِسْمْ.',
-            instructionNote: 'تنتظر أسماء استجابة الطفل (لفظاً أو تلويحاً باليد أو نقراً على البطاقة) قبل تدخل المعلم.',
+            initialPromptsByLevel: {
+              1: 'أَهْلاً يَا صَدِيقِي، صَبَاحُ الخَيْرْ.',
+              2: 'صَبَاحُ الخَيْرِ يَا أَصْدِقَاءْ، نُلَوِّحُ بِاليَدْ.',
+              3: 'صَبَاحُ الخَيْرِ يَا أَصْدِقَاءْ، أَهْلاً بِكُمْ فِي قِسْمِنَا الهَادِئْ.',
+            },
+            objective: {
+              objective_id: 'OBJ_GREET_MORN_S1',
+              objective_title: 'المبادرة أو الاستجابة للتحية الصباحية',
+              objective_type: 'simple',
+              target_card_ids: ['g-m-1', 'g-m-2'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة'],
+              accepts_quiet_waiting: false,
+              required_evidence: ['greeting_response_provided', 'appropriate_channel_used'],
+              verification_rubric_ar:
+                'أن يرد الطفل التحية الصباحية أو يبادر بها لفظياً («صباح الخير») أو بالتلويح باليد أو باختيار بطاقة التحية.',
+            },
+            instructionNote:
+              'تنتظر أسماء استجابة الطفل (لفظاً أو تلويحاً باليد أو نقراً على البطاقة) قبل تدخل المعلم.',
             mainSymbol: '👋',
             cards: [
-              { id: 'g-m-1', label: 'تَلْوِيحٌ بِاليَدْ', symbol: '👋', category: 'تحية', spokenText: 'صَبَاحُ الخَيْرِ، يَا أَصْدِقَاءْ.', isTarget: true },
-              { id: 'g-m-2', label: 'صَبَاحُ الخَيْرْ', symbol: '🌅', category: 'تحية', spokenText: 'صَبَاحُ الخَيْرْ.', isTarget: true },
+              {
+                id: 'g-m-1',
+                label: 'تَلْوِيحٌ بِاليَدْ',
+                symbol: '👋',
+                category: 'تحية',
+                spokenText: 'صَبَاحُ الخَيْرِ، يَا أَصْدِقَاءْ.',
+                isTarget: true,
+              },
+              {
+                id: 'g-m-2',
+                label: 'صَبَاحُ الخَيْرْ',
+                symbol: '🌅',
+                category: 'تحية',
+                spokenText: 'صَبَاحُ الخَيْرْ.',
+                isTarget: true,
+              },
             ],
             SimplifiedFallbacks: FALLBACK_PROMPTS.greeting[1],
           },
@@ -690,11 +806,41 @@ export const ACTIVITIES_CURRICULUM: ActivityDefinition[] = [
             step_id: 2,
             title: 'الخطوة 2: اختيار عبارة التحية',
             defaultPrompt: 'عِنْدَمَا يَدْخُلُ صَدِيقُنَا إِلَى القِسْمْ، مَاذَا نَقُولُ لَهْ؟',
+            initialPromptsByLevel: {
+              1: 'مَاذَا نَقُولُ لِلصَّدِيقْ؟',
+              2: 'مَاذَا نَقُولُ لِمَنْ دَخَلَ القِسْمْ؟',
+              3: 'عِنْدَمَا يَدْخُلُ صَدِيقُنَا إِلَى القِسْمْ، مَاذَا نَقُولُ لَهْ؟',
+            },
+            objective: {
+              objective_id: 'OBJ_GREET_MORN_S2',
+              objective_title: 'اختيار أو نطق عبارة التحية المناسبة للموقف',
+              objective_type: 'simple',
+              target_card_ids: ['g-c-1', 'g-c-2'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة'],
+              accepts_quiet_waiting: false,
+              required_evidence: ['greeting_response_provided', 'appropriate_channel_used'],
+              verification_rubric_ar:
+                'أن يعبر الطفل عن تحية دخول الصديق («السلام عليكم» أو «صباح الخير») بالبطاقة أو النطق أو الإشارة.',
+            },
             instructionNote: 'يختار الطفل إحدى البطاقتين البصريتين على الشاشة أو ينطق التحية.',
             mainSymbol: '🚪',
             cards: [
-              { id: 'g-c-1', label: 'السَّلَامُ عَلَيْكُمْ', symbol: '👋', category: 'تحية', spokenText: 'السَّلَامُ عَلَيْكُمْ.', isTarget: true },
-              { id: 'g-c-2', label: 'صَبَاحُ الخَيْرْ', symbol: '🌅', category: 'تحية', spokenText: 'صَبَاحُ الخَيْرْ.', isTarget: true },
+              {
+                id: 'g-c-1',
+                label: 'السَّلَامُ عَلَيْكُمْ',
+                symbol: '👋',
+                category: 'تحية',
+                spokenText: 'السَّلَامُ عَلَيْكُمْ.',
+                isTarget: true,
+              },
+              {
+                id: 'g-c-2',
+                label: 'صَبَاحُ الخَيْرْ',
+                symbol: '🌅',
+                category: 'تحية',
+                spokenText: 'صَبَاحُ الخَيْرْ.',
+                isTarget: true,
+              },
             ],
             SimplifiedFallbacks: FALLBACK_PROMPTS.greeting[2],
           },
@@ -702,11 +848,46 @@ export const ACTIVITIES_CURRICULUM: ActivityDefinition[] = [
             step_id: 3,
             title: 'الخطوة 3: تحية زميل في الصف',
             defaultPrompt: 'الآنْ، مَنْ يُحِبُّ أَنْ يُوَجِّهَ التَّحِيَّةَ لِصَدِيقِهْ؟',
-            instructionNote: 'يشجع المعلم تفاعلاً واقعياً هادئاً بين طفلين داخل الصف ويسجل الاستجابة.',
+            initialPromptsByLevel: {
+              1: 'حَيِّ صَدِيقَكَ بِهُدُوءْ.',
+              2: 'مَنْ يُرِيدُ أَنْ يُحَيِّيَ صَدِيقَهُ الآنْ؟',
+              3: 'الآنْ، مَنْ يُحِبُّ أَنْ يُوَجِّهَ التَّحِيَّةَ لِصَدِيقِهْ فِي القِسْمْ؟',
+            },
+            objective: {
+              objective_id: 'OBJ_GREET_MORN_S3',
+              objective_title: 'توجيه التحية الصباحية لزميل فعلي في القسم',
+              objective_type: 'compound_cooperative',
+              target_card_ids: ['g-p-1', 'g-p-2'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة', 'تفاعل مع زميل'],
+              accepts_quiet_waiting: false,
+              required_evidence: [
+                'greeting_response_provided',
+                'communication_directed_to_peer',
+                'appropriate_channel_used',
+              ],
+              verification_rubric_ar:
+                'أن يوجه الطفل التحية (لفظاً أو تلويحاً أو بطاقة) نحو زميل فعلي داخل الصف مع انتباه أو تفاعل متبادل.',
+            },
+            instructionNote:
+              'يشجع المعلم تفاعلاً واقعياً هادئاً بين طفلين داخل الصف ويسجل الاستجابة.',
             mainSymbol: '🧑‍🤝‍🧑',
             cards: [
-              { id: 'g-p-1', label: 'حَيِّ صَدِيقَكْ', symbol: '🧑‍🤝‍🧑', category: 'زميل', spokenText: 'أَهْلاً بِكَ، يَا صَدِيقِي.', isTarget: true },
-              { id: 'g-p-2', label: 'تَلْوِيحٌ لِلصَّدِيقْ', symbol: '👋', category: 'زميل', spokenText: 'مَرْحَباً، يَا صَدِيقِي.', isTarget: true },
+              {
+                id: 'g-p-1',
+                label: 'حَيِّ صَدِيقَكْ',
+                symbol: '🧑‍🤝‍🧑',
+                category: 'زميل',
+                spokenText: 'أَهْلاً بِكَ، يَا صَدِيقِي.',
+                isTarget: true,
+              },
+              {
+                id: 'g-p-2',
+                label: 'تَلْوِيحٌ لِلصَّدِيقْ',
+                symbol: '👋',
+                category: 'زميل',
+                spokenText: 'مَرْحَباً، يَا صَدِيقِي.',
+                isTarget: true,
+              },
             ],
             SimplifiedFallbacks: FALLBACK_PROMPTS.greeting[3],
           },
@@ -714,10 +895,33 @@ export const ACTIVITIES_CURRICULUM: ActivityDefinition[] = [
             step_id: 4,
             title: 'الخطوة 4: غلق النشاط بهدوء',
             defaultPrompt: 'شُكْراً لَكُمْ يَا أَصْدِقَاءْ، عَلَى هَذِهِ المُشَارَكَةِ الهَادِئَةْ.',
+            initialPromptsByLevel: {
+              1: 'شُكْراً لَكُمْ يَا أَبْطَالْ.',
+              2: 'شُكْراً لَكُمْ عَلَى المُشَارَكَةِ الهَادِئَةْ.',
+              3: 'شُكْراً لَكُمْ يَا أَصْدِقَاءْ، عَلَى هَذِهِ المُشَارَكَةِ الهَادِئَةْ.',
+            },
+            objective: {
+              objective_id: 'OBJ_GREET_MORN_S4',
+              objective_title: 'المشاركة الهادئة في روتين غلق نشاط التحية',
+              objective_type: 'closing',
+              target_card_ids: ['g-end-1'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة'],
+              accepts_quiet_waiting: true,
+              required_evidence: ['closing_routine_acknowledged', 'appropriate_channel_used'],
+              verification_rubric_ar:
+                'أن يختتم الطفل النشاط بهدوء (بالتلويح، أو الابتسامة، أو اختيار بطاقة نجمة الشكر، أو الجلوس الهادئ).',
+            },
             instructionNote: 'إغلاق هادئ للجلسة وحفظ السجل.',
             mainSymbol: '🌟',
             cards: [
-              { id: 'g-end-1', label: 'شُكْراً عَلَى المُشَارَكَةْ', symbol: '🌟', category: 'غلق', spokenText: 'شُكْراً عَلَى المُشَارَكَةْ.', isTarget: true },
+              {
+                id: 'g-end-1',
+                label: 'شُكْراً عَلَى المُشَارَكَةْ',
+                symbol: '🌟',
+                category: 'غلق',
+                spokenText: 'شُكْراً عَلَى المُشَارَكَةْ.',
+                isTarget: true,
+              },
             ],
             SimplifiedFallbacks: FALLBACK_PROMPTS.greeting[4],
             isClosingStep: true,
@@ -733,11 +937,41 @@ export const ACTIVITIES_CURRICULUM: ActivityDefinition[] = [
             step_id: 1,
             title: 'الخطوة 1: الترحيب عند الدخول',
             defaultPrompt: 'صَبَاحُ الخَيْرِ يَا أَصْدِقَاءْ، أَهْلاً بِكُمْ فِي القِسْمْ.',
+            initialPromptsByLevel: {
+              1: 'أَهْلاً بِكَ فِي القِسْمْ.',
+              2: 'أَهْلاً بِكُمْ فِي القِسْمْ، نَجْلِسُ بِهُدُوءْ.',
+              3: 'صَبَاحُ الخَيْرِ يَا أَصْدِقَاءْ، أَهْلاً بِكُمْ فِي القِسْمْ.',
+            },
+            objective: {
+              objective_id: 'OBJ_GREET_ENTER_S1',
+              objective_title: 'الاستجابة للترحيب والجلوس الهادئ عند دخول القسم',
+              objective_type: 'simple',
+              target_card_ids: ['gd-1', 'gd-2'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة'],
+              accepts_quiet_waiting: true,
+              required_evidence: ['greeting_response_provided', 'appropriate_channel_used'],
+              verification_rubric_ar:
+                'أن يستجيب الطفل لترحيب دخول القسم بالتحية أو الإشارة أو اختيار بطاقة «أهلاً في القسم / جلوس هادئ».',
+            },
             instructionNote: 'استقبال الأطفال بهدوء عند الجلوس في أماكنهم.',
             mainSymbol: '🏫',
             cards: [
-              { id: 'gd-1', label: 'أَهْلاً فِي القِسْمْ', symbol: '🏫', category: 'تحية', spokenText: 'أَهْلاً بِكُمْ فِي القِسْمْ.', isTarget: true },
-              { id: 'gd-2', label: 'جُلُوسٌ هَادِئْ', symbol: '🪑', category: 'سلوك', spokenText: 'نَجْلِسُ بِهُدُوءْ.', isTarget: true },
+              {
+                id: 'gd-1',
+                label: 'أَهْلاً فِي القِسْمْ',
+                symbol: '🏫',
+                category: 'تحية',
+                spokenText: 'أَهْلاً بِكُمْ فِي القِسْمْ.',
+                isTarget: true,
+              },
+              {
+                id: 'gd-2',
+                label: 'جُلُوسٌ هَادِئْ',
+                symbol: '🪑',
+                category: 'سلوك',
+                spokenText: 'نَجْلِسُ بِهُدُوءْ.',
+                isTarget: true,
+              },
             ],
             SimplifiedFallbacks: FALLBACK_PROMPTS.greeting[1],
           },
@@ -745,11 +979,41 @@ export const ACTIVITIES_CURRICULUM: ActivityDefinition[] = [
             step_id: 2,
             title: 'الخطوة 2: ماذا نقول لمن دخل القسم؟',
             defaultPrompt: 'عِنْدَمَا يَدْخُلُ صَدِيقُنَا إِلَى القِسْمْ، مَاذَا نَقُولُ لَهْ؟',
+            initialPromptsByLevel: {
+              1: 'مَاذَا نَقُولُ عِنْدَ الدُّخُولْ؟',
+              2: 'مَاذَا نَقُولُ لِمَنْ دَخَلَ القِسْمْ؟',
+              3: 'عِنْدَمَا يَدْخُلُ صَدِيقُنَا إِلَى القِسْمْ، مَاذَا نَقُولُ لَهْ؟',
+            },
+            objective: {
+              objective_id: 'OBJ_GREET_ENTER_S2',
+              objective_title: 'التعبير بعبارة التحية لمن يدخل القسم',
+              objective_type: 'simple',
+              target_card_ids: ['gd-c1', 'gd-c2'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة'],
+              accepts_quiet_waiting: false,
+              required_evidence: ['greeting_response_provided', 'appropriate_channel_used'],
+              verification_rubric_ar:
+                'أن يختار بطاقة التحية («السلام عليكم» / «صباح الخير») أو ينطقها أو يشير إليها عند دخول زميل.',
+            },
             instructionNote: 'عرض بطاقتين بصريتين واضحتين للاختيار.',
             mainSymbol: '👋',
             cards: [
-              { id: 'gd-c1', label: 'السَّلَامُ عَلَيْكُمْ', symbol: '👋', category: 'تحية', spokenText: 'السَّلَامُ عَلَيْكُمْ.', isTarget: true },
-              { id: 'gd-c2', label: 'صَبَاحُ الخَيْرْ', symbol: '🌅', category: 'تحية', spokenText: 'صَبَاحُ الخَيْرْ.', isTarget: true },
+              {
+                id: 'gd-c1',
+                label: 'السَّلَامُ عَلَيْكُمْ',
+                symbol: '👋',
+                category: 'تحية',
+                spokenText: 'السَّلَامُ عَلَيْكُمْ.',
+                isTarget: true,
+              },
+              {
+                id: 'gd-c2',
+                label: 'صَبَاحُ الخَيْرْ',
+                symbol: '🌅',
+                category: 'تحية',
+                spokenText: 'صَبَاحُ الخَيْرْ.',
+                isTarget: true,
+              },
             ],
             SimplifiedFallbacks: FALLBACK_PROMPTS.greeting[2],
           },
@@ -757,11 +1021,45 @@ export const ACTIVITIES_CURRICULUM: ActivityDefinition[] = [
             step_id: 3,
             title: 'الخطوة 3: تحية الزميل المجاور',
             defaultPrompt: 'الآنْ، مَنْ يُحِبُّ أَنْ يُوَجِّهَ التَّحِيَّةَ لِصَدِيقِهْ؟',
+            initialPromptsByLevel: {
+              1: 'حَيِّ صَدِيقَكَ المُجَاوِرْ.',
+              2: 'لِنُلَوِّحْ وَنُلْقِ التَّحِيَّةَ عَلَى صَدِيقِنَا.',
+              3: 'الآنْ، مَنْ يُحِبُّ أَنْ يُوَجِّهَ التَّحِيَّةَ لِصَدِيقِهْ الجَالِسِ بِجَانِبِهْ؟',
+            },
+            objective: {
+              objective_id: 'OBJ_GREET_ENTER_S3',
+              objective_title: 'توجيه التحية للزميل الجالس بالجوار',
+              objective_type: 'compound_cooperative',
+              target_card_ids: ['gd-p1', 'gd-p2'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة', 'تفاعل مع زميل'],
+              accepts_quiet_waiting: false,
+              required_evidence: [
+                'greeting_response_provided',
+                'communication_directed_to_peer',
+                'appropriate_channel_used',
+              ],
+              verification_rubric_ar:
+                'أن يلتفت الطفل نحو زميله المجاور ويلقي عليه التحية باللفظ أو التلويح أو البطاقة.',
+            },
             instructionNote: 'تفاعل واقعي مع الزميل الجالس بالقرب منه.',
             mainSymbol: '🧑‍🤝‍🧑',
             cards: [
-              { id: 'gd-p1', label: 'حَيِّ صَدِيقَكْ', symbol: '🧑‍🤝‍🧑', category: 'زميل', spokenText: 'حَيِّ صَدِيقَكْ.', isTarget: true },
-              { id: 'gd-p2', label: 'تَلْوِيحٌ بِاليَدْ', symbol: '👋', category: 'زميل', spokenText: 'صَبَاحُ الخَيْرِ، يَا صَدِيقِي.', isTarget: true },
+              {
+                id: 'gd-p1',
+                label: 'حَيِّ صَدِيقَكْ',
+                symbol: '🧑‍🤝‍🧑',
+                category: 'زميل',
+                spokenText: 'حَيِّ صَدِيقَكْ.',
+                isTarget: true,
+              },
+              {
+                id: 'gd-p2',
+                label: 'تَلْوِيحٌ بِاليَدْ',
+                symbol: '👋',
+                category: 'زميل',
+                spokenText: 'صَبَاحُ الخَيْرِ، يَا صَدِيقِي.',
+                isTarget: true,
+              },
             ],
             SimplifiedFallbacks: FALLBACK_PROMPTS.greeting[3],
           },
@@ -769,10 +1067,33 @@ export const ACTIVITIES_CURRICULUM: ActivityDefinition[] = [
             step_id: 4,
             title: 'الخطوة 4: غلق النشاط بهدوء',
             defaultPrompt: 'شُكْراً لَكُمْ يَا أَصْدِقَاءْ، عَلَى هَذِهِ المُشَارَكَةِ الهَادِئَةْ.',
+            initialPromptsByLevel: {
+              1: 'شُكْراً عَلَى الهُدُوءْ.',
+              2: 'شُكْراً لَكُمْ عَلَى الدُّخُولِ وَالمُشَارَكَةِ الهَادِئَةْ.',
+              3: 'شُكْراً لَكُمْ يَا أَصْدِقَاءْ، عَلَى هَذِهِ المُشَارَكَةِ الهَادِئَةْ.',
+            },
+            objective: {
+              objective_id: 'OBJ_GREET_ENTER_S4',
+              objective_title: 'إتمام روتين غلق نشاط دخول القسم بهدوء',
+              objective_type: 'closing',
+              target_card_ids: ['gd-end'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة'],
+              accepts_quiet_waiting: true,
+              required_evidence: ['closing_routine_acknowledged', 'appropriate_channel_used'],
+              verification_rubric_ar:
+                'أن يشارك الطفل في ختام الجلسة بهدوء عبر بطاقة الشكر أو الإشارة أو الاستماع الهادئ.',
+            },
             instructionNote: 'إنهاء الجلسة وحفظ البيانات.',
             mainSymbol: '🌟',
             cards: [
-              { id: 'gd-end', label: 'شُكْراً عَلَى المُشَارَكَةْ', symbol: '🌟', category: 'غلق', spokenText: 'شُكْراً عَلَى المُشَارَكَةْ.', isTarget: true },
+              {
+                id: 'gd-end',
+                label: 'شُكْراً عَلَى المُشَارَكَةْ',
+                symbol: '🌟',
+                category: 'غلق',
+                spokenText: 'شُكْراً عَلَى المُشَارَكَةْ.',
+                isTarget: true,
+              },
             ],
             SimplifiedFallbacks: FALLBACK_PROMPTS.greeting[4],
             isClosingStep: true,
@@ -788,11 +1109,41 @@ export const ACTIVITIES_CURRICULUM: ActivityDefinition[] = [
             step_id: 1,
             title: 'الخطوة 1: رؤية صديق في الساحة',
             defaultPrompt: 'صَبَاحُ الخَيْرِ يَا أَصْدِقَاءْ، أَهْلاً بِكُمْ فِي القِسْمْ.',
+            initialPromptsByLevel: {
+              1: 'نُلَوِّحُ لِلصَّدِيقِ فِي السَّاحَةْ.',
+              2: 'رَأَيْنَا صَدِيقَنَا فِي السَّاحَةْ، نَقُولُ صَبَاحُ الخَيْرْ.',
+              3: 'عِنْدَمَا نَرَى صَدِيقَنَا فِي السَّاحَةْ، نَبْتَسِمُ وَنُلْقِي التَّحِيَّةْ.',
+            },
+            objective: {
+              objective_id: 'OBJ_GREET_YARD_S1',
+              objective_title: 'الاستجابة لموقف رؤية صديق في ساحة المدرسة',
+              objective_type: 'simple',
+              target_card_ids: ['gy-1', 'gy-2'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة'],
+              accepts_quiet_waiting: false,
+              required_evidence: ['greeting_response_provided', 'appropriate_channel_used'],
+              verification_rubric_ar:
+                'أن يظهر الطفل استجابة ترحيبية (تلويح أو نطق أو اختيار بطاقة) لموقف لقاء الصديق في الساحة.',
+            },
             instructionNote: 'التمهيد لموقف رؤية زميل وتبادل التحية الصباحية.',
             mainSymbol: '🌅',
             cards: [
-              { id: 'gy-1', label: 'صَبَاحُ الخَيْرْ', symbol: '🌅', category: 'تحية', spokenText: 'صَبَاحُ الخَيْرْ.', isTarget: true },
-              { id: 'gy-2', label: 'تَلْوِيحٌ بِاليَدْ', symbol: '👋', category: 'تحية', spokenText: 'مَرْحَباً، يَا صَدِيقِي.', isTarget: true },
+              {
+                id: 'gy-1',
+                label: 'صَبَاحُ الخَيْرْ',
+                symbol: '🌅',
+                category: 'تحية',
+                spokenText: 'صَبَاحُ الخَيْرْ.',
+                isTarget: true,
+              },
+              {
+                id: 'gy-2',
+                label: 'تَلْوِيحٌ بِاليَدْ',
+                symbol: '👋',
+                category: 'تحية',
+                spokenText: 'مَرْحَباً، يَا صَدِيقِي.',
+                isTarget: true,
+              },
             ],
             SimplifiedFallbacks: FALLBACK_PROMPTS.greeting[1],
           },
@@ -800,11 +1151,41 @@ export const ACTIVITIES_CURRICULUM: ActivityDefinition[] = [
             step_id: 2,
             title: 'الخطوة 2: اختيار تحية اللقاء',
             defaultPrompt: 'عِنْدَمَا يَدْخُلُ صَدِيقُنَا إِلَى القِسْمْ، مَاذَا نَقُولُ لَهْ؟',
+            initialPromptsByLevel: {
+              1: 'اخْتَرْ تَحِيَّةَ اللِّقَاءْ.',
+              2: 'عِنْدَ لِقَاءِ الصَّدِيقْ، مَاذَا نَقُولُ لَهْ؟',
+              3: 'عِنْدَمَا نَلْتَقِي بِصَدِيقِنَا، أَيَّ بَطَاقَةِ تَحِيَّةٍ نَخْتَارُ لَهْ؟',
+            },
+            objective: {
+              objective_id: 'OBJ_GREET_YARD_S2',
+              objective_title: 'تحديد عبارة تحية اللقاء المناسبة',
+              objective_type: 'simple',
+              target_card_ids: ['gy-c1', 'gy-c2'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة'],
+              accepts_quiet_waiting: false,
+              required_evidence: ['greeting_response_provided', 'appropriate_channel_used'],
+              verification_rubric_ar:
+                'أن يختار الطفل عبارة تحية اللقاء أو ينطقها أو يشير إليها.',
+            },
             instructionNote: 'اختيار البطاقة البصرية المناسبة للتحية.',
             mainSymbol: '👋',
             cards: [
-              { id: 'gy-c1', label: 'السَّلَامُ عَلَيْكُمْ', symbol: '👋', category: 'تحية', spokenText: 'السَّلَامُ عَلَيْكُمْ.', isTarget: true },
-              { id: 'gy-c2', label: 'صَبَاحُ الخَيْرْ', symbol: '🌅', category: 'تحية', spokenText: 'صَبَاحُ الخَيْرْ.', isTarget: true },
+              {
+                id: 'gy-c1',
+                label: 'السَّلَامُ عَلَيْكُمْ',
+                symbol: '👋',
+                category: 'تحية',
+                spokenText: 'السَّلَامُ عَلَيْكُمْ.',
+                isTarget: true,
+              },
+              {
+                id: 'gy-c2',
+                label: 'صَبَاحُ الخَيْرْ',
+                symbol: '🌅',
+                category: 'تحية',
+                spokenText: 'صَبَاحُ الخَيْرْ.',
+                isTarget: true,
+              },
             ],
             SimplifiedFallbacks: FALLBACK_PROMPTS.greeting[2],
           },
@@ -812,11 +1193,45 @@ export const ACTIVITIES_CURRICULUM: ActivityDefinition[] = [
             step_id: 3,
             title: 'الخطوة 3: تطبيق التحية مع زميل',
             defaultPrompt: 'الآنْ، مَنْ يُحِبُّ أَنْ يُوَجِّهَ التَّحِيَّةَ لِصَدِيقِهْ؟',
+            initialPromptsByLevel: {
+              1: 'لَوِّحْ لِصَدِيقِكَ الآنْ.',
+              2: 'مَنْ يُرِيدُ أَنْ يُحَيِّيَ صَدِيقَهُ بَابْتِسَامَةْ؟',
+              3: 'الآنْ، مَنْ يُحِبُّ أَنْ يُوَجِّهَ التَّحِيَّةَ لِصَدِيقِهْ كَمَا فِي السَّاحَةْ؟',
+            },
+            objective: {
+              objective_id: 'OBJ_GREET_YARD_S3',
+              objective_title: 'تطبيق تحية اللقاء عملياً مع زميل في الصف',
+              objective_type: 'compound_cooperative',
+              target_card_ids: ['gy-p1', 'gy-p2'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة', 'تفاعل مع زميل'],
+              accepts_quiet_waiting: false,
+              required_evidence: [
+                'greeting_response_provided',
+                'communication_directed_to_peer',
+                'appropriate_channel_used',
+              ],
+              verification_rubric_ar:
+                'أن يطبق الطفل تحية اللقاء موجهاً إياها نحو زميل فعلي في الصف.',
+            },
             instructionNote: 'تطبيق عملي بين طفلين في الصف.',
             mainSymbol: '🧑‍🤝‍🧑',
             cards: [
-              { id: 'gy-p1', label: 'حَيِّ صَدِيقَكْ', symbol: '🧑‍🤝‍🧑', category: 'زميل', spokenText: 'حَيِّ صَدِيقَكْ.', isTarget: true },
-              { id: 'gy-p2', label: 'تَلْوِيحٌ بِاليَدْ', symbol: '👋', category: 'زميل', spokenText: 'أَهْلاً بِكَ، يَا صَدِيقِي.', isTarget: true },
+              {
+                id: 'gy-p1',
+                label: 'حَيِّ صَدِيقَكْ',
+                symbol: '🧑‍🤝‍🧑',
+                category: 'زميل',
+                spokenText: 'حَيِّ صَدِيقَكْ.',
+                isTarget: true,
+              },
+              {
+                id: 'gy-p2',
+                label: 'تَلْوِيحٌ بِاليَدْ',
+                symbol: '👋',
+                category: 'زميل',
+                spokenText: 'أَهْلاً بِكَ، يَا صَدِيقِي.',
+                isTarget: true,
+              },
             ],
             SimplifiedFallbacks: FALLBACK_PROMPTS.greeting[3],
           },
@@ -824,10 +1239,33 @@ export const ACTIVITIES_CURRICULUM: ActivityDefinition[] = [
             step_id: 4,
             title: 'الخطوة 4: غلق النشاط بهدوء',
             defaultPrompt: 'شُكْراً لَكُمْ يَا أَصْدِقَاءْ، عَلَى هَذِهِ المُشَارَكَةِ الهَادِئَةْ.',
+            initialPromptsByLevel: {
+              1: 'شُكْراً عَلَى التَّحِيَّةْ.',
+              2: 'شُكْراً لَكُمْ عَلَى تَبَادُلِ التَّحِيَّةِ بِهُدُوءْ.',
+              3: 'شُكْراً لَكُمْ يَا أَصْدِقَاءْ، عَلَى هَذِهِ المُشَارَكَةِ الهَادِئَةْ.',
+            },
+            objective: {
+              objective_id: 'OBJ_GREET_YARD_S4',
+              objective_title: 'المشاركة الهادئة في غلق نشاط تحية الساحة',
+              objective_type: 'closing',
+              target_card_ids: ['gy-end'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة'],
+              accepts_quiet_waiting: true,
+              required_evidence: ['closing_routine_acknowledged', 'appropriate_channel_used'],
+              verification_rubric_ar:
+                'أن يختتم الطفل النشاط بهدوء عبر بطاقة الشكر أو التلويح الهادئ.',
+            },
             instructionNote: 'ختام هادئ للوحدة.',
             mainSymbol: '🌟',
             cards: [
-              { id: 'gy-end', label: 'شُكْراً عَلَى المُشَارَكَةْ', symbol: '🌟', category: 'غلق', spokenText: 'شُكْراً عَلَى المُشَارَكَةْ.', isTarget: true },
+              {
+                id: 'gy-end',
+                label: 'شُكْراً عَلَى المُشَارَكَةْ',
+                symbol: '🌟',
+                category: 'غلق',
+                spokenText: 'شُكْراً عَلَى المُشَارَكَةْ.',
+                isTarget: true,
+              },
             ],
             SimplifiedFallbacks: FALLBACK_PROMPTS.greeting[4],
             isClosingStep: true,
@@ -842,7 +1280,8 @@ export const ACTIVITIES_CURRICULUM: ActivityDefinition[] = [
     title: 'الوحدة الثانية: انتظار الدور',
     subtitle: 'تنظيم الأدوار المتعاقبة والانتظار الهادئ ضمن المجموعة',
     iconSymbol: '⏳',
-    description: 'يتعرف الأطفال على دورهم الحالي والدور التالي مع اختيار بطاقات مرئية (PECS) وتناوب هادئ بدون ضغط زمني.',
+    description:
+      'يتعرف الأطفال على دورهم الحالي والدور التالي مع اختيار بطاقات مرئية (PECS) وتناوب هادئ بدون ضغط زمني.',
     variations: [
       {
         variationId: 'أدوات مدرسية',
@@ -853,25 +1292,106 @@ export const ACTIVITIES_CURRICULUM: ActivityDefinition[] = [
             step_id: 1,
             title: 'الخطوة 1: تنفيذ الدور الحالي',
             defaultPrompt: 'حَانَ الآنَ دَوْرُ صَدِيقِنَا، لِيَخْتَارَ بِطَاقَةً مِنَ الشَّاشَةْ.',
-            instructionNote: 'يختار الطفل صاحب الدور بطاقة واحدة من الشاشة أو يمرر مجسماً صفياً.',
+            initialPromptsByLevel: {
+              1: 'دَوْرُكَ الآنْ، اخْتَرْ بِطَاقَةْ.',
+              2: 'الآنَ دَوْرُ صَدِيقِنَا لِيَخْتَارَ أَدَاةً مَدْرَسِيَّةْ.',
+              3: 'حَانَ الآنَ دَوْرُ صَدِيقِنَا، لِيَخْتَارَ بِطَاقَةً مِنَ الشَّاشَةْ بِهُدُوءْ.',
+            },
+            objective: {
+              objective_id: 'OBJ_TURN_TOOLS_S1',
+              objective_title: 'ممارسة الدور الحالي باختيار أو تسمية أداة مدرسية',
+              objective_type: 'simple',
+              target_card_ids: ['tt-s-1', 'tt-s-2', 'tt-s-3', 'tt-s-4'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة'],
+              accepts_quiet_waiting: false,
+              required_evidence: ['target_item_identified', 'appropriate_channel_used'],
+              verification_rubric_ar:
+                'أن يشارك الطفل في دوره باختيار أو الإشارة إلى أو تسمية إحدى الأدوات المدرسية (كتاب، قلم، محفظة، دفتر).',
+            },
+            instructionNote:
+              'يختار الطفل صاحب الدور بطاقة واحدة من الشاشة أو يمرر مجسماً صفياً.',
             mainSymbol: '📘',
             cards: [
-              { id: 'tt-s-1', label: 'كِتَابْ', symbol: '📘', category: 'أدوات مدرسية', spokenText: 'هَذَا كِتَابْ.', isTarget: true },
-              { id: 'tt-s-2', label: 'قَلَمْ', symbol: '✏️', category: 'أدوات مدرسية', spokenText: 'هَذَا قَلَمْ.', isTarget: true },
-              { id: 'tt-s-3', label: 'مِحْفَظَةْ', symbol: '🎒', category: 'أدوات مدرسية', spokenText: 'هَذِهِ مِحْفَظَةْ.', isTarget: true },
-              { id: 'tt-s-4', label: 'دَفْتَرْ', symbol: '📒', category: 'أدوات مدرسية', spokenText: 'هَذَا دَفْتَرْ.', isTarget: true },
+              {
+                id: 'tt-s-1',
+                label: 'كِتَابْ',
+                symbol: '📘',
+                category: 'أدوات مدرسية',
+                spokenText: 'هَذَا كِتَابْ.',
+                isTarget: true,
+              },
+              {
+                id: 'tt-s-2',
+                label: 'قَلَمْ',
+                symbol: '✏️',
+                category: 'أدوات مدرسية',
+                spokenText: 'هَذَا قَلَمْ.',
+                isTarget: true,
+              },
+              {
+                id: 'tt-s-3',
+                label: 'مِحْفَظَةْ',
+                symbol: '🎒',
+                category: 'أدوات مدرسية',
+                spokenText: 'هَذِهِ مِحْفَظَةْ.',
+                isTarget: true,
+              },
+              {
+                id: 'tt-s-4',
+                label: 'دَفْتَرْ',
+                symbol: '📒',
+                category: 'أدوات مدرسية',
+                spokenText: 'هَذَا دَفْتَرْ.',
+                isTarget: true,
+              },
             ],
             SimplifiedFallbacks: FALLBACK_PROMPTS.turn_taking[1],
           },
           {
             step_id: 2,
             title: 'الخطوة 2: تسليم الدور للزميل التالي',
-            defaultPrompt: 'انْتَهَى هَذَا الدَّوْرُ بِهُدُوءْ، الآنَ نَنْتَقِلُ إِلَى الصَّدِيقِ التَّالِي.',
-            instructionNote: 'يؤكد المعلم إتمام الدور أو يتجاوزه للدوران بين أفراد المجموعة.',
+            defaultPrompt:
+              'انْتَهَى هَذَا الدَّوْرُ بِهُدُوءْ، الآنَ نَنْتَقِلُ إِلَى الصَّدِيقِ التَّالِي.',
+            initialPromptsByLevel: {
+              1: 'نُمَرِّرُ الدَّوْرَ لِلصَّدِيقْ.',
+              2: 'أَحْسَنْتْ، الآنَ نُمَرِّرُ الدَّوْرَ لِلصَّدِيقِ التَّالِي.',
+              3: 'انْتَهَى هَذَا الدَّوْرُ بِهُدُوءْ، الآنَ نَنْتَقِلُ إِلَى الصَّدِيقِ التَّالِي.',
+            },
+            objective: {
+              objective_id: 'OBJ_TURN_TOOLS_S2',
+              objective_title: 'الانتظار الهادئ وتمرير الدور للزميل التالي',
+              objective_type: 'compound_cooperative',
+              target_card_ids: ['tt-s-next1', 'tt-s-next2'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة', 'تفاعل مع زميل'],
+              accepts_quiet_waiting: true,
+              required_evidence: [
+                'waited_for_defined_period',
+                'communication_directed_to_peer',
+                'appropriate_channel_used',
+              ],
+              verification_rubric_ar:
+                'أن يلتزم الطفل بالهدوء عند انتهاء دوره ويمرر الدور لزميله التالي (بالإشارة، أو البطاقة، أو تسليم المجسم الصفي).',
+            },
+            instructionNote:
+              'يؤكد المعلم إتمام الدور أو يتجاوزه للدوران بين أفراد المجموعة.',
             mainSymbol: '🔄',
             cards: [
-              { id: 'tt-s-next1', label: 'انْتِظَارٌ هَادِئْ', symbol: '🪑', category: 'تناوب', spokenText: 'نَنْتَظِرُ الدَّوْرَ بِهُدُوءْ.', isTarget: true },
-              { id: 'tt-s-next2', label: 'نُمَرِّرُ الدَّوْرْ', symbol: '🧑‍🤝‍🧑', category: 'تناوب', spokenText: 'نُمَرِّرُ الدَّوْرْ.', isTarget: true },
+              {
+                id: 'tt-s-next1',
+                label: 'انْتِظَارٌ هَادِئْ',
+                symbol: '🪑',
+                category: 'تناوب',
+                spokenText: 'نَنْتَظِرُ الدَّوْرَ بِهُدُوءْ.',
+                isTarget: true,
+              },
+              {
+                id: 'tt-s-next2',
+                label: 'نُمَرِّرُ الدَّوْرْ',
+                symbol: '🧑‍🤝‍🧑',
+                category: 'تناوب',
+                spokenText: 'نُمَرِّرُ الدَّوْرْ.',
+                isTarget: true,
+              },
             ],
             SimplifiedFallbacks: FALLBACK_PROMPTS.turn_taking[2],
           },
@@ -879,10 +1399,32 @@ export const ACTIVITIES_CURRICULUM: ActivityDefinition[] = [
             step_id: 3,
             title: 'الخطوة 3: غلق نشاط تناوب الأدوار',
             defaultPrompt: 'شُكْراً عَلَى انْتِظَارِ الدَّوْرِ بِهُدُوءْ.',
+            initialPromptsByLevel: {
+              1: 'شُكْراً عَلَى الانْتِظَارْ.',
+              2: 'شُكْراً عَلَى انْتِظَارِ الدَّوْرِ بِهُدُوءْ.',
+              3: 'شُكْراً لَكُمْ جَمِيعاً، عَلَى انْتِظَارِ الدَّوْرِ وَالنِّظَامِ الهَادِئْ.',
+            },
+            objective: {
+              objective_id: 'OBJ_TURN_TOOLS_S3',
+              objective_title: 'إتمام روتين غلق تناوب الأدوار (أدوات مدرسية)',
+              objective_type: 'closing',
+              target_card_ids: ['tt-s-end'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة'],
+              accepts_quiet_waiting: true,
+              required_evidence: ['closing_routine_acknowledged', 'appropriate_channel_used'],
+              verification_rubric_ar: 'أن يشارك الطفل بهدوء في ختام نشاط تناوب الأدوار.',
+            },
             instructionNote: 'غلق النشاط بعد مشاركة المجموعة.',
             mainSymbol: '🌟',
             cards: [
-              { id: 'tt-s-end', label: 'شُكْراً عَلَى انْتِظَارِ الدَّوْرْ', symbol: '🌟', category: 'غلق', spokenText: 'شُكْراً عَلَى انْتِظَارِ الدَّوْرِ بِهُدُوءْ.', isTarget: true },
+              {
+                id: 'tt-s-end',
+                label: 'شُكْراً عَلَى انْتِظَارِ الدَّوْرْ',
+                symbol: '🌟',
+                category: 'غلق',
+                spokenText: 'شُكْراً عَلَى انْتِظَارِ الدَّوْرِ بِهُدُوءْ.',
+                isTarget: true,
+              },
             ],
             SimplifiedFallbacks: FALLBACK_PROMPTS.turn_taking[3],
             isClosingStep: true,
@@ -898,25 +1440,104 @@ export const ACTIVITIES_CURRICULUM: ActivityDefinition[] = [
             step_id: 1,
             title: 'الخطوة 1: اختيار بطاقة اللون في دورك',
             defaultPrompt: 'حَانَ الآنَ دَوْرُ صَدِيقِنَا، لِيَخْتَارَ بِطَاقَةً مِنَ الشَّاشَةْ.',
+            initialPromptsByLevel: {
+              1: 'دَوْرُكَ الآنْ، اخْتَرْ لَوْناً.',
+              2: 'حَانَ دَوْرُ صَدِيقِنَا لِيَخْتَارَ بِطَاقَةَ لَوْنْ.',
+              3: 'حَانَ الآنَ دَوْرُ صَدِيقِنَا، لِيَخْتَارَ بِطَاقَةَ اللَّوْنِ المفضَّلِ مِنَ الشَّاشَةْ.',
+            },
+            objective: {
+              objective_id: 'OBJ_TURN_COLORS_S1',
+              objective_title: 'ممارسة الدور الحالي باختيار أو تسمية لون',
+              objective_type: 'simple',
+              target_card_ids: ['tt-c-1', 'tt-c-2', 'tt-c-3', 'tt-c-4'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة'],
+              accepts_quiet_waiting: false,
+              required_evidence: ['target_item_identified', 'appropriate_channel_used'],
+              verification_rubric_ar:
+                'أن يختار الطفل في دوره لوناً من الألوان المعروضة (أزرق، أخضر، أصفر، برتقالي) بالصورة أو الإشارة أو النطق.',
+            },
             instructionNote: 'يختار الطفل صاحب الدور الحالي بطاقة لون من الشاشة.',
             mainSymbol: '🎨',
             cards: [
-              { id: 'tt-c-1', label: 'أَزْرَقْ', symbol: '🔵', category: 'الألوان', spokenText: 'هَذَا لَوْنٌ أَزْرَقْ.', isTarget: true },
-              { id: 'tt-c-2', label: 'أَخْضَرْ', symbol: '🟢', category: 'الألوان', spokenText: 'هَذَا لَوْنٌ أَخْضَرْ.', isTarget: true },
-              { id: 'tt-c-3', label: 'أَصْفَرْ', symbol: '🟡', category: 'الألوان', spokenText: 'هَذَا لَوْنٌ أَصْفَرْ.', isTarget: true },
-              { id: 'tt-c-4', label: 'بُرْتُقَالِيّْ', symbol: '🟠', category: 'الألوان', spokenText: 'هَذَا لَوْنٌ بُرْتُقَالِيّْ.', isTarget: true },
+              {
+                id: 'tt-c-1',
+                label: 'أَزْرَقْ',
+                symbol: '🔵',
+                category: 'الألوان',
+                spokenText: 'هَذَا لَوْنٌ أَزْرَقْ.',
+                isTarget: true,
+              },
+              {
+                id: 'tt-c-2',
+                label: 'أَخْضَرْ',
+                symbol: '🟢',
+                category: 'الألوان',
+                spokenText: 'هَذَا لَوْنٌ أَخْضَرْ.',
+                isTarget: true,
+              },
+              {
+                id: 'tt-c-3',
+                label: 'أَصْفَرْ',
+                symbol: '🟡',
+                category: 'الألوان',
+                spokenText: 'هَذَا لَوْنٌ أَصْفَرْ.',
+                isTarget: true,
+              },
+              {
+                id: 'tt-c-4',
+                label: 'بُرْتُقَالِيّْ',
+                symbol: '🟠',
+                category: 'الألوان',
+                spokenText: 'هَذَا لَوْنٌ بُرْتُقَالِيّْ.',
+                isTarget: true,
+              },
             ],
             SimplifiedFallbacks: FALLBACK_PROMPTS.turn_taking[1],
           },
           {
             step_id: 2,
             title: 'الخطوة 2: الانتقال للدور التالي',
-            defaultPrompt: 'انْتَهَى هَذَا الدَّوْرُ بِهُدُوءْ، الآنَ نَنْتَقِلُ إِلَى الصَّدِيقِ التَّالِي.',
+            defaultPrompt:
+              'انْتَهَى هَذَا الدَّوْرُ بِهُدُوءْ، الآنَ نَنْتَقِلُ إِلَى الصَّدِيقِ التَّالِي.',
+            initialPromptsByLevel: {
+              1: 'نُمَرِّرُ الدَّوْرَ بِهُدُوءْ.',
+              2: 'اخْتَرْنَا اللَّوْنْ، الآنَ دَوْرُ الصَّدِيقِ التَّالِي.',
+              3: 'انْتَهَى هَذَا الدَّوْرُ بِهُدُوءْ، الآنَ نَنْتَقِلُ إِلَى الصَّدِيقِ التَّالِي.',
+            },
+            objective: {
+              objective_id: 'OBJ_TURN_COLORS_S2',
+              objective_title: 'الانتظار الهادئ وتمرير الدور في نشاط الألوان',
+              objective_type: 'compound_cooperative',
+              target_card_ids: ['tt-c-n1', 'tt-c-n2'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة', 'تفاعل مع زميل'],
+              accepts_quiet_waiting: true,
+              required_evidence: [
+                'waited_for_defined_period',
+                'communication_directed_to_peer',
+                'appropriate_channel_used',
+              ],
+              verification_rubric_ar:
+                'أن ينتظر الطفل بهدوء ويسمح بانتقال الدور إلى الزميل التالي في المجموعة.',
+            },
             instructionNote: 'يؤكد المعلم إتمام الدور للانتقال للطفل التالي في القائمة.',
             mainSymbol: '🔄',
             cards: [
-              { id: 'tt-c-n1', label: 'انْتِظَارٌ هَادِئْ', symbol: '🪑', category: 'تناوب', spokenText: 'أَنْتَظِرُ دَوْرِي بِهُدُوءْ.', isTarget: true },
-              { id: 'tt-c-n2', label: 'نُمَرِّرُ الدَّوْرْ', symbol: '🧑‍🤝‍🧑', category: 'تناوب', spokenText: 'نُمَرِّرُ الدَّوْرْ.', isTarget: true },
+              {
+                id: 'tt-c-n1',
+                label: 'انْتِظَارٌ هَادِئْ',
+                symbol: '🪑',
+                category: 'تناوب',
+                spokenText: 'أَنْتَظِرُ دَوْرِي بِهُدُوءْ.',
+                isTarget: true,
+              },
+              {
+                id: 'tt-c-n2',
+                label: 'نُمَرِّرُ الدَّوْرْ',
+                symbol: '🧑‍🤝‍🧑',
+                category: 'تناوب',
+                spokenText: 'نُمَرِّرُ الدَّوْرْ.',
+                isTarget: true,
+              },
             ],
             SimplifiedFallbacks: FALLBACK_PROMPTS.turn_taking[2],
           },
@@ -924,10 +1545,32 @@ export const ACTIVITIES_CURRICULUM: ActivityDefinition[] = [
             step_id: 3,
             title: 'الخطوة 3: غلق النشاط',
             defaultPrompt: 'شُكْراً عَلَى انْتِظَارِ الدَّوْرِ بِهُدُوءْ.',
+            initialPromptsByLevel: {
+              1: 'شُكْراً لَكُمْ جَمِيعاً.',
+              2: 'شُكْراً عَلَى انْتِظَارِ الدَّوْرِ بِهُدُوءْ.',
+              3: 'شُكْراً لَكُمْ يَا أَصْدِقَاءْ، عَلَى تَنَاوُبِ الأَلْوَانِ وَالانْتِظَارِ الهَادِئْ.',
+            },
+            objective: {
+              objective_id: 'OBJ_TURN_COLORS_S3',
+              objective_title: 'إتمام روتين غلق تناوب الأدوار (الألوان)',
+              objective_type: 'closing',
+              target_card_ids: ['tt-c-end'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة'],
+              accepts_quiet_waiting: true,
+              required_evidence: ['closing_routine_acknowledged', 'appropriate_channel_used'],
+              verification_rubric_ar: 'أن يختتم الطفل نشاط تناوب الألوان بهدوء.',
+            },
             instructionNote: 'ختام هادئ لنشاط الألوان.',
             mainSymbol: '🌟',
             cards: [
-              { id: 'tt-c-end', label: 'شُكْراً عَلَى انْتِظَارِ الدَّوْرْ', symbol: '🌟', category: 'غلق', spokenText: 'شُكْراً عَلَى انْتِظَارِ الدَّوْرِ بِهُدُوءْ.', isTarget: true },
+              {
+                id: 'tt-c-end',
+                label: 'شُكْراً عَلَى انْتِظَارِ الدَّوْرْ',
+                symbol: '🌟',
+                category: 'غلق',
+                spokenText: 'شُكْراً عَلَى انْتِظَارِ الدَّوْرِ بِهُدُوءْ.',
+                isTarget: true,
+              },
             ],
             SimplifiedFallbacks: FALLBACK_PROMPTS.turn_taking[3],
             isClosingStep: true,
@@ -943,25 +1586,104 @@ export const ACTIVITIES_CURRICULUM: ActivityDefinition[] = [
             step_id: 1,
             title: 'الخطوة 1: اختيار حيوان مألوف في دورك',
             defaultPrompt: 'حَانَ الآنَ دَوْرُ صَدِيقِنَا، لِيَخْتَارَ بِطَاقَةً مِنَ الشَّاشَةْ.',
+            initialPromptsByLevel: {
+              1: 'دَوْرُكَ الآنْ، اخْتَرْ صُورَةْ.',
+              2: 'الآنَ دَوْرُ صَدِيقِنَا لِيَخْتَارَ حَيَوَاناً مَأْلُوفاً.',
+              3: 'حَانَ الآنَ دَوْرُ صَدِيقِنَا، لِيَخْتَارَ بِطَاقَةَ الحَيَوَانِ مِنَ الشَّاشَةْ.',
+            },
+            objective: {
+              objective_id: 'OBJ_TURN_ANIMALS_S1',
+              objective_title: 'ممارسة الدور الحالي باختيار أو تسمية حيوان مألوف',
+              objective_type: 'simple',
+              target_card_ids: ['tt-a-1', 'tt-a-2', 'tt-a-3', 'tt-a-4'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة'],
+              accepts_quiet_waiting: false,
+              required_evidence: ['target_item_identified', 'appropriate_channel_used'],
+              verification_rubric_ar:
+                'أن يحدد الطفل في دوره حيواناً مألوفاً (قطة، أرنب، طائر، سمكة) بالبطاقة أو الإشارة أو الكلام.',
+            },
             instructionNote: 'يختار الطفل صاحب الدور الحالي بطاقة حيوان مألوف.',
             mainSymbol: '🐱',
             cards: [
-              { id: 'tt-a-1', label: 'قِطَّةْ', symbol: '🐱', category: 'حيوانات', spokenText: 'هَذِهِ قِطَّةْ.', isTarget: true },
-              { id: 'tt-a-2', label: 'أَرْنَبْ', symbol: '🐰', category: 'حيوانات', spokenText: 'هَذَا أَرْنَبْ.', isTarget: true },
-              { id: 'tt-a-3', label: 'طَائِرْ', symbol: '🐦', category: 'حيوانات', spokenText: 'هَذَا طَائِرْ.', isTarget: true },
-              { id: 'tt-a-4', label: 'سَمَكَةْ', symbol: '🐟', category: 'حيوانات', spokenText: 'هَذِهِ سَمَكَةْ.', isTarget: true },
+              {
+                id: 'tt-a-1',
+                label: 'قِطَّةْ',
+                symbol: '🐱',
+                category: 'حيوانات',
+                spokenText: 'هَذِهِ قِطَّةْ.',
+                isTarget: true,
+              },
+              {
+                id: 'tt-a-2',
+                label: 'أَرْنَبْ',
+                symbol: '🐰',
+                category: 'حيوانات',
+                spokenText: 'هَذَا أَرْنَبْ.',
+                isTarget: true,
+              },
+              {
+                id: 'tt-a-3',
+                label: 'طَائِرْ',
+                symbol: '🐦',
+                category: 'حيوانات',
+                spokenText: 'هَذَا طَائِرْ.',
+                isTarget: true,
+              },
+              {
+                id: 'tt-a-4',
+                label: 'سَمَكَةْ',
+                symbol: '🐟',
+                category: 'حيوانات',
+                spokenText: 'هَذِهِ سَمَكَةْ.',
+                isTarget: true,
+              },
             ],
             SimplifiedFallbacks: FALLBACK_PROMPTS.turn_taking[1],
           },
           {
             step_id: 2,
             title: 'الخطوة 2: تسليم الدور للزميل',
-            defaultPrompt: 'انْتَهَى هَذَا الدَّوْرُ بِهُدُوءْ، الآنَ نَنْتَقِلُ إِلَى الصَّدِيقِ التَّالِي.',
+            defaultPrompt:
+              'انْتَهَى هَذَا الدَّوْرُ بِهُدُوءْ، الآنَ نَنْتَقِلُ إِلَى الصَّدِيقِ التَّالِي.',
+            initialPromptsByLevel: {
+              1: 'الآنَ دَوْرُ الصَّدِيقْ.',
+              2: 'أَحْسَنْتْ، الآنَ نُسَلِّمُ الدَّوْرَ لِصَدِيقِنَا التَّالِي.',
+              3: 'انْتَهَى هَذَا الدَّوْرُ بِهُدُوءْ، الآنَ نَنْتَقِلُ إِلَى الصَّدِيقِ التَّالِي.',
+            },
+            objective: {
+              objective_id: 'OBJ_TURN_ANIMALS_S2',
+              objective_title: 'الانتظار الهادئ وتسليم الدور في نشاط الحيوانات',
+              objective_type: 'compound_cooperative',
+              target_card_ids: ['tt-a-n1', 'tt-a-n2'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة', 'تفاعل مع زميل'],
+              accepts_quiet_waiting: true,
+              required_evidence: [
+                'waited_for_defined_period',
+                'communication_directed_to_peer',
+                'appropriate_channel_used',
+              ],
+              verification_rubric_ar:
+                'أن يلتزم الطفل بالانتظار الهادئ ويمرر الدور لزميله التالي.',
+            },
             instructionNote: 'تأكيد إتمام الدور وتدوير القائمة.',
             mainSymbol: '🔄',
             cards: [
-              { id: 'tt-a-n1', label: 'انْتِظَارٌ هَادِئْ', symbol: '🪑', category: 'تناوب', spokenText: 'نَنْتَظِرُ بِهُدُوءْ.', isTarget: true },
-              { id: 'tt-a-n2', label: 'نُمَرِّرُ الدَّوْرْ', symbol: '🧑‍🤝‍🧑', category: 'تناوب', spokenText: 'نُمَرِّرُ الدَّوْرْ.', isTarget: true },
+              {
+                id: 'tt-a-n1',
+                label: 'انْتِظَارٌ هَادِئْ',
+                symbol: '🪑',
+                category: 'تناوب',
+                spokenText: 'نَنْتَظِرُ بِهُدُوءْ.',
+                isTarget: true,
+              },
+              {
+                id: 'tt-a-n2',
+                label: 'نُمَرِّرُ الدَّوْرْ',
+                symbol: '🧑‍🤝‍🧑',
+                category: 'تناوب',
+                spokenText: 'نُمَرِّرُ الدَّوْرْ.',
+                isTarget: true,
+              },
             ],
             SimplifiedFallbacks: FALLBACK_PROMPTS.turn_taking[2],
           },
@@ -969,10 +1691,32 @@ export const ACTIVITIES_CURRICULUM: ActivityDefinition[] = [
             step_id: 3,
             title: 'الخطوة 3: غلق النشاط',
             defaultPrompt: 'شُكْراً عَلَى انْتِظَارِ الدَّوْرِ بِهُدُوءْ.',
+            initialPromptsByLevel: {
+              1: 'شُكْراً يَا أَبْطَالْ.',
+              2: 'شُكْراً عَلَى انْتِظَارِ الدَّوْرِ بِهُدُوءْ.',
+              3: 'شُكْراً لَكُمْ جَمِيعاً، عَلَى تَنَاوُبِ الأَدْوَارِ بِهُدُوءٍ وَنِظَامْ.',
+            },
+            objective: {
+              objective_id: 'OBJ_TURN_ANIMALS_S3',
+              objective_title: 'إتمام روتين غلق تناوب الأدوار (حيوانات مألوفة)',
+              objective_type: 'closing',
+              target_card_ids: ['tt-a-end'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة'],
+              accepts_quiet_waiting: true,
+              required_evidence: ['closing_routine_acknowledged', 'appropriate_channel_used'],
+              verification_rubric_ar: 'أن يشارك الطفل بهدوء في غلق نشاط الحيوانات المألوفة.',
+            },
             instructionNote: 'ختام هادئ وحفظ الجلسة.',
             mainSymbol: '🌟',
             cards: [
-              { id: 'tt-a-end', label: 'شُكْراً عَلَى انْتِظَارِ الدَّوْرْ', symbol: '🌟', category: 'غلق', spokenText: 'شُكْراً عَلَى انْتِظَارِ الدَّوْرِ بِهُدُوءْ.', isTarget: true },
+              {
+                id: 'tt-a-end',
+                label: 'شُكْراً عَلَى انْتِظَارِ الدَّوْرْ',
+                symbol: '🌟',
+                category: 'غلق',
+                spokenText: 'شُكْراً عَلَى انْتِظَارِ الدَّوْرِ بِهُدُوءْ.',
+                isTarget: true,
+              },
             ],
             SimplifiedFallbacks: FALLBACK_PROMPTS.turn_taking[3],
             isClosingStep: true,
@@ -987,7 +1731,8 @@ export const ACTIVITIES_CURRICULUM: ActivityDefinition[] = [
     title: 'الوحدة الثالثة: المشاركة الصفية',
     subtitle: 'الاستجابة لتعليمة صفية والتعاون الثنائي مع زميل فعلي',
     iconSymbol: '🤝',
-    description: 'نشاط تشاركي يدمج الاختيار البصري (PECS) بالمهمة الثنائية المشتركة بين طفلين داخل الصف (TEACCH).',
+    description:
+      'نشاط تشاركي يدمج الاختيار البصري (PECS) بالمهمة الثنائية المشتركة بين طفلين داخل الصف (TEACCH).',
     variations: [
       {
         variationId: 'أدوات مدرسية',
@@ -998,25 +1743,103 @@ export const ACTIVITIES_CURRICULUM: ActivityDefinition[] = [
             step_id: 1,
             title: 'المرحلة 1: الاستجابة لتعليمة اختيار الأداة',
             defaultPrompt: 'انْظُرُوا إِلَى البِطَاقَاتْ، مَنْ يَخْتَارُ لَنَا صُورَةَ الكِتَابْ؟',
+            initialPromptsByLevel: {
+              1: 'أَيْنَ صُورَةُ الكِتَابْ؟',
+              2: 'مَنْ يَخْتَارُ لَنَا بِطَاقَةَ الكِتَابْ؟',
+              3: 'انْظُرُوا إِلَى البِطَاقَاتْ، مَنْ يَخْتَارُ لَنَا صُورَةَ الكِتَابْ؟',
+            },
+            objective: {
+              objective_id: 'OBJ_PART_TOOLS_S1',
+              objective_title: 'تمييز وتحديد بطاقة الكتاب من بين الأدوات المدرسية',
+              objective_type: 'simple',
+              target_card_ids: ['cp-s-1'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة'],
+              accepts_quiet_waiting: false,
+              required_evidence: ['target_item_identified', 'appropriate_channel_used'],
+              verification_rubric_ar:
+                'أن يميز الطفل بطاقة «كتاب» من بين الأدوات المدرسية الأربع بالاختيار البصري أو الإشارة أو التسمية اللفظية.',
+            },
             instructionNote: 'تُعرض البطاقات المعتمدة ويختار الطفل بطاقة الكتاب.',
             mainSymbol: '📘',
             cards: [
-              { id: 'cp-s-1', label: 'كِتَابْ', symbol: '📘', category: 'أدوات مدرسية', spokenText: 'أَحْسَنْتْ، هَذَا كِتَابْ.', isTarget: true },
-              { id: 'cp-s-2', label: 'قَلَمْ', symbol: '✏️', category: 'أدوات مدرسية', spokenText: 'هَذَا قَلَمْ.' },
-              { id: 'cp-s-3', label: 'مِحْفَظَةْ', symbol: '🎒', category: 'أدوات مدرسية', spokenText: 'هَذِهِ مِحْفَظَةْ.' },
-              { id: 'cp-s-4', label: 'مِسْطَرَةْ', symbol: '📏', category: 'أدوات مدرسية', spokenText: 'هَذِهِ مِسْطَرَةْ.' },
+              {
+                id: 'cp-s-1',
+                label: 'كِتَابْ',
+                symbol: '📘',
+                category: 'أدوات مدرسية',
+                spokenText: 'أَحْسَنْتْ، هَذَا كِتَابْ.',
+                isTarget: true,
+              },
+              {
+                id: 'cp-s-2',
+                label: 'قَلَمْ',
+                symbol: '✏️',
+                category: 'أدوات مدرسية',
+                spokenText: 'هَذَا قَلَمْ.',
+              },
+              {
+                id: 'cp-s-3',
+                label: 'مِحْفَظَةْ',
+                symbol: '🎒',
+                category: 'أدوات مدرسية',
+                spokenText: 'هَذِهِ مِحْفَظَةْ.',
+              },
+              {
+                id: 'cp-s-4',
+                label: 'مِسْطَرَةْ',
+                symbol: '📏',
+                category: 'أدوات مدرسية',
+                spokenText: 'هَذِهِ مِسْطَرَةْ.',
+              },
             ],
             SimplifiedFallbacks: FALLBACK_PROMPTS.classroom_participation[1],
           },
           {
             step_id: 2,
             title: 'المرحلة 2: مهمة ثنائية مشتركة مع زميل',
-            defaultPrompt: 'الآنَ لَدَيْنَا عَمَلٌ مُشْتَرَكْ، مَنْ يُسَاعِدُ صَدِيقَهُ فِي تَرْتِيبِ البِطَاقَتَيْنْ؟',
-            instructionNote: 'مهمة مشتركة بين طفلين: اختيار وترتيب بطاقتي الكتاب والمحفظة معاً.',
+            defaultPrompt:
+              'الآنَ لَدَيْنَا عَمَلٌ مُشْتَرَكْ، مَنْ يُسَاعِدُ صَدِيقَهُ فِي تَرْتِيبِ البِطَاقَتَيْنْ؟',
+            initialPromptsByLevel: {
+              1: 'سَاعِدْ صَدِيقَكَ فِي التَّرْتِيبْ.',
+              2: 'لِنَتَعَاوَنْ مَعَ صَدِيقِنَا فِي تَرْتِيبِ الكِتَابِ وَالمِحْفَظَةْ.',
+              3: 'الآنَ لَدَيْنَا عَمَلٌ مُشْتَرَكْ، مَنْ يُسَاعِدُ صَدِيقَهُ فِي تَرْتِيبِ البِطَاقَتَيْنْ؟',
+            },
+            objective: {
+              objective_id: 'OBJ_PART_TOOLS_S2',
+              objective_title: 'التعاون الثنائي مع زميل في ترتيب بطاقتي الكتاب والمحفظة',
+              objective_type: 'compound_cooperative',
+              target_card_ids: ['cp-s-j1', 'cp-s-j2'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة', 'تفاعل مع زميل'],
+              accepts_quiet_waiting: false,
+              required_evidence: [
+                'target_item_identified',
+                'communication_directed_to_peer',
+                'joint_task_completed',
+                'appropriate_channel_used',
+              ],
+              verification_rubric_ar:
+                'أن يشارك الطفل زميله فعلياً في اختيار وترتيب الخطوتين («أولاً: نأخذ الكتاب» ثم «ثانياً: نضعه في المحفظة»).',
+            },
+            instructionNote:
+              'مهمة مشتركة بين طفلين: اختيار وترتيب بطاقتي الكتاب والمحفظة معاً.',
             mainSymbol: '🧑‍🤝‍🧑',
             cards: [
-              { id: 'cp-s-j1', label: 'أَوَّلاً: نَأْخُذُ الكِتَابْ', symbol: '📘', category: 'تعاون', spokenText: 'أَوَّلاً، نَأْخُذُ الكِتَابْ.', isTarget: true },
-              { id: 'cp-s-j2', label: 'ثَانِياً: نَضَعُهُ فِي المِحْفَظَةْ', symbol: '🎒', category: 'تعاون', spokenText: 'ثَانِياً، نَضَعُهُ فِي المِحْفَظَةْ.', isTarget: true },
+              {
+                id: 'cp-s-j1',
+                label: 'أَوَّلاً: نَأْخُذُ الكِتَابْ',
+                symbol: '📘',
+                category: 'تعاون',
+                spokenText: 'أَوَّلاً، نَأْخُذُ الكِتَابْ.',
+                isTarget: true,
+              },
+              {
+                id: 'cp-s-j2',
+                label: 'ثَانِياً: نَضَعُهُ فِي المِحْفَظَةْ',
+                symbol: '🎒',
+                category: 'تعاون',
+                spokenText: 'ثَانِياً، نَضَعُهُ فِي المِحْفَظَةْ.',
+                isTarget: true,
+              },
             ],
             SimplifiedFallbacks: FALLBACK_PROMPTS.classroom_participation[2],
             requiresPeerCooperationCheck: true,
@@ -1025,10 +1848,39 @@ export const ACTIVITIES_CURRICULUM: ActivityDefinition[] = [
             step_id: 3,
             title: 'المرحلة 3: توثيق التعاون الواقعي والغلق',
             defaultPrompt: 'شُكْراً لَكُمْ يَا أَصْدِقَاءْ، عَلَى هَذَا التَّعَاوُنِ الجَمِيلْ.',
-            instructionNote: 'يسجل المعلم ما إذا حدث تعاون فعلي بين الزميلين في الصف ثم يغلق النشاط.',
+            initialPromptsByLevel: {
+              1: 'شُكْراً عَلَى التَّعَاوُنْ.',
+              2: 'شُكْراً لَكُمَا عَلَى التَّعَاوُنِ الصَّفِّيِّ الهَادِئْ.',
+              3: 'شُكْراً لَكُمْ يَا أَصْدِقَاءْ، عَلَى هَذَا التَّعَاوُنِ الجَمِيلْ.',
+            },
+            objective: {
+              objective_id: 'OBJ_PART_TOOLS_S3',
+              objective_title: 'إتمام التعاون الصفي الواقعي وغلق نشاط الأدوات المدرسية',
+              objective_type: 'compound_cooperative',
+              target_card_ids: ['cp-s-end'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة', 'تفاعل مع زميل'],
+              accepts_quiet_waiting: true,
+              required_evidence: [
+                'communication_directed_to_peer',
+                'joint_task_completed',
+                'closing_routine_acknowledged',
+                'appropriate_channel_used',
+              ],
+              verification_rubric_ar:
+                'أن يوثق المعلم نجاح التفاعل التعاوني الواقعي بين الزميلين ويشارك الطفل في روتين الغلق الهادئ.',
+            },
+            instructionNote:
+              'يسجل المعلم ما إذا حدث تعاون فعلي بين الزميلين في الصف ثم يغلق النشاط.',
             mainSymbol: '🌟',
             cards: [
-              { id: 'cp-s-end', label: 'تَعَاوُنٌ صَفِّيٌّ نَاجِحْ', symbol: '🤝', category: 'غلق', spokenText: 'شُكْراً عَلَى التَّعَاوُنِ الهَادِئْ.', isTarget: true },
+              {
+                id: 'cp-s-end',
+                label: 'تَعَاوُنٌ صَفِّيٌّ نَاجِحْ',
+                symbol: '🤝',
+                category: 'غلق',
+                spokenText: 'شُكْراً عَلَى التَّعَاوُنِ الهَادِئْ.',
+                isTarget: true,
+              },
             ],
             SimplifiedFallbacks: FALLBACK_PROMPTS.classroom_participation[3],
             requiresPeerCooperationCheck: true,
@@ -1043,26 +1895,105 @@ export const ACTIVITIES_CURRICULUM: ActivityDefinition[] = [
         steps: [
           {
             step_id: 1,
-            title: 'المرحلة 1: اختيار بطاقة الكتاب الملون',
-            defaultPrompt: 'انْظُرُوا إِلَى البِطَاقَاتْ، مَنْ يَخْتَارُ لَنَا صُورَةَ الكِتَابْ؟',
-            instructionNote: 'يختار الطفل البطاقة المستهدفة من بين الخيارات.',
-            mainSymbol: '📘',
+            title: 'المرحلة 1: الاستجابة لتعليمة اختيار اللون',
+            defaultPrompt:
+              'انْظُرُوا إِلَى البِطَاقَاتْ، مَنْ يَخْتَارُ لَنَا بِطَاقَةَ اللَّوْنِ الأَخْضَرْ؟',
+            initialPromptsByLevel: {
+              1: 'أَيْنَ اللَّوْنُ الأَخْضَرْ؟',
+              2: 'مَنْ يَخْتَارُ لَنَا بِطَاقَةَ اللَّوْنِ الأَخْضَرْ؟',
+              3: 'انْظُرُوا إِلَى البِطَاقَاتْ، مَنْ يَخْتَارُ لَنَا بِطَاقَةَ اللَّوْنِ الأَخْضَرْ؟',
+            },
+            objective: {
+              objective_id: 'OBJ_PART_COLORS_S1',
+              objective_title: 'تمييز وتحديد بطاقة اللون الأخضر من بين بطاقات الألوان',
+              objective_type: 'simple',
+              target_card_ids: ['cp-c-1'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة'],
+              accepts_quiet_waiting: false,
+              required_evidence: ['target_item_identified', 'appropriate_channel_used'],
+              verification_rubric_ar:
+                'أن يميز الطفل بطاقة «اللون الأخضر 🟢» من بين بطاقات الألوان (أخضر، أزرق، أصفر، برتقالي) بالصورة أو الإشارة أو التسمية.',
+            },
+            instructionNote: 'يختار الطفل بطاقة اللون الأخضر المستهدفة من بين بطاقات الألوان.',
+            mainSymbol: '🟢',
             cards: [
-              { id: 'cp-c-1', label: 'كِتَابْ', symbol: '📘', category: 'أدوات مدرسية', spokenText: 'أَحْسَنْتْ، هَذَا كِتَابْ.', isTarget: true },
-              { id: 'cp-c-2', label: 'أَخْضَرْ', symbol: '🟢', category: 'ألوان', spokenText: 'هَذَا لَوْنٌ أَخْضَرْ.' },
-              { id: 'cp-c-3', label: 'أَصْفَرْ', symbol: '🟡', category: 'ألوان', spokenText: 'هَذَا لَوْنٌ أَصْفَرْ.' },
+              {
+                id: 'cp-c-1',
+                label: 'أَخْضَرْ',
+                symbol: '🟢',
+                category: 'ألوان',
+                spokenText: 'أَحْسَنْتْ، هَذَا لَوْنٌ أَخْضَرْ.',
+                isTarget: true,
+              },
+              {
+                id: 'cp-c-2',
+                label: 'أَزْرَقْ',
+                symbol: '🔵',
+                category: 'ألوان',
+                spokenText: 'هَذَا لَوْنٌ أَزْرَقْ.',
+              },
+              {
+                id: 'cp-c-3',
+                label: 'أَصْفَرْ',
+                symbol: '🟡',
+                category: 'ألوان',
+                spokenText: 'هَذَا لَوْنٌ أَصْفَرْ.',
+              },
+              {
+                id: 'cp-c-4',
+                label: 'بُرْتُقَالِيّْ',
+                symbol: '🟠',
+                category: 'ألوان',
+                spokenText: 'هَذَا لَوْنٌ بُرْتُقَالِيّْ.',
+              },
             ],
-            SimplifiedFallbacks: FALLBACK_PROMPTS.classroom_participation[1],
+            SimplifiedFallbacks: CLASSROOM_PARTICIPATION_COLORS_STEP1_FALLBACKS,
           },
           {
             step_id: 2,
             title: 'المرحلة 2: مهمة ثنائية مع زميل',
-            defaultPrompt: 'الآنَ لَدَيْنَا عَمَلٌ مُشْتَرَكْ، مَنْ يُسَاعِدُ صَدِيقَهُ فِي تَرْتِيبِ البِطَاقَتَيْنْ؟',
+            defaultPrompt:
+              'الآنَ لَدَيْنَا عَمَلٌ مُشْتَرَكْ، مَنْ يُسَاعِدُ صَدِيقَهُ فِي تَرْتِيبِ البِطَاقَتَيْنْ؟',
+            initialPromptsByLevel: {
+              1: 'رَتِّبِ اللَّوْنَيْنِ مَعَ صَدِيقِكْ.',
+              2: 'مَنْ يُسَاعِدُ صَدِيقَهُ فِي تَرْتِيبِ بِطَاقَتَيِ الأَخْضَرِ وَالأَزْرَقْ؟',
+              3: 'الآنَ لَدَيْنَا عَمَلٌ مُشْتَرَكْ، مَنْ يُسَاعِدُ صَدِيقَهُ فِي تَرْتِيبِ البِطَاقَتَيْنْ؟',
+            },
+            objective: {
+              objective_id: 'OBJ_PART_COLORS_S2',
+              objective_title: 'التعاون الثنائي مع زميل في مطابقة بطاقتي اللون الأخضر والأزرق',
+              objective_type: 'compound_cooperative',
+              target_card_ids: ['cp-c-j1', 'cp-c-j2'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة', 'تفاعل مع زميل'],
+              accepts_quiet_waiting: false,
+              required_evidence: [
+                'target_item_identified',
+                'communication_directed_to_peer',
+                'joint_task_completed',
+                'appropriate_channel_used',
+              ],
+              verification_rubric_ar:
+                'أن يتعاون الطفل مع زميله في اختيار وترتيب بطاقة الطفل الأول (أخضر) وبطاقة الزميل (أزرق) معاً.',
+            },
             instructionNote: 'يتعاون طفلان في مطابقة وترتيب البطاقتين معاً.',
             mainSymbol: '🧑‍🤝‍🧑',
             cards: [
-              { id: 'cp-c-j1', label: 'بِطَاقَةُ الطِّفْلِ الأَوَّلْ: أَخْضَرْ', symbol: '🟢', category: 'تعاون', spokenText: 'بِطَاقَةٌ خَضْرَاءْ.', isTarget: true },
-              { id: 'cp-c-j2', label: 'بِطَاقَةُ الزَّمِيلْ: أَزْرَقْ', symbol: '🔵', category: 'تعاون', spokenText: 'بِطَاقَةٌ زَرْقَاءْ.', isTarget: true },
+              {
+                id: 'cp-c-j1',
+                label: 'بِطَاقَةُ الطِّفْلِ الأَوَّلْ: أَخْضَرْ',
+                symbol: '🟢',
+                category: 'تعاون',
+                spokenText: 'بِطَاقَةٌ خَضْرَاءْ.',
+                isTarget: true,
+              },
+              {
+                id: 'cp-c-j2',
+                label: 'بِطَاقَةُ الزَّمِيلْ: أَزْرَقْ',
+                symbol: '🔵',
+                category: 'تعاون',
+                spokenText: 'بِطَاقَةٌ زَرْقَاءْ.',
+                isTarget: true,
+              },
             ],
             SimplifiedFallbacks: FALLBACK_PROMPTS.classroom_participation[2],
             requiresPeerCooperationCheck: true,
@@ -1071,10 +2002,38 @@ export const ACTIVITIES_CURRICULUM: ActivityDefinition[] = [
             step_id: 3,
             title: 'المرحلة 3: توثيق التعاون والغلق',
             defaultPrompt: 'شُكْراً لَكُمْ يَا أَصْدِقَاءْ، عَلَى هَذَا التَّعَاوُنِ الجَمِيلْ.',
+            initialPromptsByLevel: {
+              1: 'شُكْراً عَلَى التَّعَاوُنْ.',
+              2: 'شُكْراً لَكُمَا عَلَى تَرْتِيبِ الأَلْوَانِ بِهُدُوءْ.',
+              3: 'شُكْراً لَكُمْ يَا أَصْدِقَاءْ، عَلَى هَذَا التَّعَاوُنِ الجَمِيلْ.',
+            },
+            objective: {
+              objective_id: 'OBJ_PART_COLORS_S3',
+              objective_title: 'إتمام التعاون الصفي الواقعي وغلق نشاط الألوان',
+              objective_type: 'compound_cooperative',
+              target_card_ids: ['cp-c-end'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة', 'تفاعل مع زميل'],
+              accepts_quiet_waiting: true,
+              required_evidence: [
+                'communication_directed_to_peer',
+                'joint_task_completed',
+                'closing_routine_acknowledged',
+                'appropriate_channel_used',
+              ],
+              verification_rubric_ar:
+                'أن يؤكد المعلم إتمام التعاون الواقعي بين الطفلين ويختتم النشاط بهدوء.',
+            },
             instructionNote: 'تأكيد حصول التعاون الواقعي بين الطفلين في الصف.',
             mainSymbol: '🌟',
             cards: [
-              { id: 'cp-c-end', label: 'شُكْراً عَلَى التَّعَاوُنْ', symbol: '🤝', category: 'غلق', spokenText: 'شُكْراً عَلَى التَّعَاوُنِ الهَادِئْ.', isTarget: true },
+              {
+                id: 'cp-c-end',
+                label: 'شُكْراً عَلَى التَّعَاوُنْ',
+                symbol: '🤝',
+                category: 'غلق',
+                spokenText: 'شُكْراً عَلَى التَّعَاوُنِ الهَادِئْ.',
+                isTarget: true,
+              },
             ],
             SimplifiedFallbacks: FALLBACK_PROMPTS.classroom_participation[3],
             requiresPeerCooperationCheck: true,
@@ -1089,26 +2048,104 @@ export const ACTIVITIES_CURRICULUM: ActivityDefinition[] = [
         steps: [
           {
             step_id: 1,
-            title: 'المرحلة 1: الاستجابة لتعليمة الاختيار',
-            defaultPrompt: 'انْظُرُوا إِلَى البِطَاقَاتْ، مَنْ يَخْتَارُ لَنَا صُورَةَ الكِتَابْ؟',
-            instructionNote: 'يختار الطفل البطاقة المطلوبة بهدوء.',
-            mainSymbol: '📘',
+            title: 'المرحلة 1: الاستجابة لتعليمة اختيار الحيوان المألوف',
+            defaultPrompt: 'انْظُرُوا إِلَى البِطَاقَاتْ، مَنْ يَخْتَارُ لَنَا صُورَةَ الأَرْنَبْ؟',
+            initialPromptsByLevel: {
+              1: 'أَيْنَ صُورَةُ الأَرْنَبْ؟',
+              2: 'مَنْ يَخْتَارُ لَنَا بِطَاقَةَ الأَرْنَبْ؟',
+              3: 'انْظُرُوا إِلَى البِطَاقَاتْ، مَنْ يَخْتَارُ لَنَا صُورَةَ الأَرْنَبْ؟',
+            },
+            objective: {
+              objective_id: 'OBJ_PART_ANIMALS_S1',
+              objective_title: 'تمييز وتحديد بطاقة الأرنب من بين الحيوانات المألوفة',
+              objective_type: 'simple',
+              target_card_ids: ['cp-a-1'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة'],
+              accepts_quiet_waiting: false,
+              required_evidence: ['target_item_identified', 'appropriate_channel_used'],
+              verification_rubric_ar:
+                'أن يميز الطفل بطاقة «أرنب 🐰» من بين بطاقات الحيوانات المألوفة (أرنب، قطة، طائر، سمكة) بالصورة أو الإشارة أو التسمية.',
+            },
+            instructionNote: 'يختار الطفل بطاقة الأرنب المطلوبة بهدوء.',
+            mainSymbol: '🐰',
             cards: [
-              { id: 'cp-a-1', label: 'كِتَابْ', symbol: '📘', category: 'أدوات مدرسية', spokenText: 'أَحْسَنْتْ، هَذَا كِتَابْ.', isTarget: true },
-              { id: 'cp-a-2', label: 'قِطَّةْ', symbol: '🐱', category: 'حيوانات', spokenText: 'هَذِهِ قِطَّةْ.' },
-              { id: 'cp-a-3', label: 'أَرْنَبْ', symbol: '🐰', category: 'حيوانات', spokenText: 'هَذَا أَرْنَبْ.' },
+              {
+                id: 'cp-a-1',
+                label: 'أَرْنَبْ',
+                symbol: '🐰',
+                category: 'حيوانات',
+                spokenText: 'أَحْسَنْتْ، هَذَا أَرْنَبْ.',
+                isTarget: true,
+              },
+              {
+                id: 'cp-a-2',
+                label: 'قِطَّةْ',
+                symbol: '🐱',
+                category: 'حيوانات',
+                spokenText: 'هَذِهِ قِطَّةْ.',
+              },
+              {
+                id: 'cp-a-3',
+                label: 'طَائِرْ',
+                symbol: '🐦',
+                category: 'حيوانات',
+                spokenText: 'هَذَا طَائِرْ.',
+              },
+              {
+                id: 'cp-a-4',
+                label: 'سَمَكَةْ',
+                symbol: '🐟',
+                category: 'حيوانات',
+                spokenText: 'هَذِهِ سَمَكَةْ.',
+              },
             ],
-            SimplifiedFallbacks: FALLBACK_PROMPTS.classroom_participation[1],
+            SimplifiedFallbacks: CLASSROOM_PARTICIPATION_ANIMALS_STEP1_FALLBACKS,
           },
           {
             step_id: 2,
             title: 'المرحلة 2: مهمة ثنائية مع الصديق',
-            defaultPrompt: 'الآنَ لَدَيْنَا عَمَلٌ مُشْتَرَكْ، مَنْ يُسَاعِدُ صَدِيقَهُ فِي تَرْتِيبِ البِطَاقَتَيْنْ؟',
+            defaultPrompt:
+              'الآنَ لَدَيْنَا عَمَلٌ مُشْتَرَكْ، مَنْ يُسَاعِدُ صَدِيقَهُ فِي تَرْتِيبِ البِطَاقَتَيْنْ؟',
+            initialPromptsByLevel: {
+              1: 'رَتِّبِ الصُّورَتَيْنِ مَعَ صَدِيقِكْ.',
+              2: 'لِنَتَعَاوَنْ مَعَ صَدِيقِنَا فِي تَرْتِيبِ الأَرْنَبِ وَالجَزَرْ.',
+              3: 'الآنَ لَدَيْنَا عَمَلٌ مُشْتَرَكْ، مَنْ يُسَاعِدُ صَدِيقَهُ فِي تَرْتِيبِ البِطَاقَتَيْنْ؟',
+            },
+            objective: {
+              objective_id: 'OBJ_PART_ANIMALS_S2',
+              objective_title: 'التعاون الثنائي مع زميل في ترتيب بطاقتي الأرنب والجزر',
+              objective_type: 'compound_cooperative',
+              target_card_ids: ['cp-a-j1', 'cp-a-j2'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة', 'تفاعل مع زميل'],
+              accepts_quiet_waiting: false,
+              required_evidence: [
+                'target_item_identified',
+                'communication_directed_to_peer',
+                'joint_task_completed',
+                'appropriate_channel_used',
+              ],
+              verification_rubric_ar:
+                'أن يتشارك الطفلان في ترتيب بطاقتي «الأرنب» و«الجزر» معاً داخل القسم.',
+            },
             instructionNote: 'يتشارك طفلان في ترتيب البطاقتين معاً.',
             mainSymbol: '🧑‍🤝‍🧑',
             cards: [
-              { id: 'cp-a-j1', label: 'الأَرْنَبْ', symbol: '🐰', category: 'تعاون', spokenText: 'الأَرْنَبُ الصَّغِيرْ.', isTarget: true },
-              { id: 'cp-a-j2', label: 'الجَزَرْ', symbol: '🥕', category: 'تعاون', spokenText: 'يَأْكُلُ الجَزَرْ.', isTarget: true },
+              {
+                id: 'cp-a-j1',
+                label: 'الأَرْنَبْ',
+                symbol: '🐰',
+                category: 'تعاون',
+                spokenText: 'الأَرْنَبُ الصَّغِيرْ.',
+                isTarget: true,
+              },
+              {
+                id: 'cp-a-j2',
+                label: 'الجَزَرْ',
+                symbol: '🥕',
+                category: 'تعاون',
+                spokenText: 'يَأْكُلُ الجَزَرْ.',
+                isTarget: true,
+              },
             ],
             SimplifiedFallbacks: FALLBACK_PROMPTS.classroom_participation[2],
             requiresPeerCooperationCheck: true,
@@ -1117,10 +2154,38 @@ export const ACTIVITIES_CURRICULUM: ActivityDefinition[] = [
             step_id: 3,
             title: 'المرحلة 3: توثيق التعاون والغلق',
             defaultPrompt: 'شُكْراً لَكُمْ يَا أَصْدِقَاءْ، عَلَى هَذَا التَّعَاوُنِ الجَمِيلْ.',
+            initialPromptsByLevel: {
+              1: 'شُكْراً عَلَى المُشَارَكَةْ.',
+              2: 'شُكْراً لَكُمَا عَلَى التَّعَاوُنِ الجَمِيلْ.',
+              3: 'شُكْراً لَكُمْ يَا أَصْدِقَاءْ، عَلَى هَذَا التَّعَاوُنِ الجَمِيلْ.',
+            },
+            objective: {
+              objective_id: 'OBJ_PART_ANIMALS_S3',
+              objective_title: 'إتمام التعاون الصفي الواقعي وغلق نشاط الحيوانات المألوفة',
+              objective_type: 'compound_cooperative',
+              target_card_ids: ['cp-a-end'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة', 'تفاعل مع زميل'],
+              accepts_quiet_waiting: true,
+              required_evidence: [
+                'communication_directed_to_peer',
+                'joint_task_completed',
+                'closing_routine_acknowledged',
+                'appropriate_channel_used',
+              ],
+              verification_rubric_ar:
+                'أن يوثق المعلم التعاون الصفي الواقعي بين الطفلين ويغلق الجلسة بهدوء.',
+            },
             instructionNote: 'يوثق المعلم التعاون الصفي الواقعي ويغلق الجلسة.',
             mainSymbol: '🌟',
             cards: [
-              { id: 'cp-a-end', label: 'شُكْراً عَلَى المُشَارَكَةْ', symbol: '🌟', category: 'غلق', spokenText: 'شُكْراً عَلَى التَّعَاوُنِ الهَادِئْ.', isTarget: true },
+              {
+                id: 'cp-a-end',
+                label: 'شُكْراً عَلَى المُشَارَكَةْ',
+                symbol: '🌟',
+                category: 'غلق',
+                spokenText: 'شُكْراً عَلَى التَّعَاوُنِ الهَادِئْ.',
+                isTarget: true,
+              },
             ],
             SimplifiedFallbacks: FALLBACK_PROMPTS.classroom_participation[3],
             requiresPeerCooperationCheck: true,
@@ -1137,23 +2202,89 @@ export const ACTIVITIES_CURRICULUM: ActivityDefinition[] = [
             step_id: 1,
             title: 'المرحلة 1: الاستجابة لتعليمة اختيار الكتاب',
             defaultPrompt: 'انْظُرُوا إِلَى البِطَاقَاتْ، مَنْ يَخْتَارُ لَنَا صُورَةَ الكِتَابْ؟',
+            initialPromptsByLevel: {
+              1: 'أَوَّلاً، أَيْنَ الكِتَابْ؟',
+              2: 'لِنَبْدَأْ بِالخُطْوَةِ الأُولَى، مَنْ يَخْتَارُ صُورَةَ الكِتَابْ؟',
+              3: 'انْظُرُوا إِلَى البِطَاقَاتْ، مَنْ يَخْتَارُ لَنَا صُورَةَ الكِتَابْ كَخُطْوَةٍ أُولَى؟',
+            },
+            objective: {
+              objective_id: 'OBJ_PART_SEQ_S1',
+              objective_title: 'تحديد الحدث الأول في التسلسل (أولاً: نأخذ الكتاب)',
+              objective_type: 'simple',
+              target_card_ids: ['cp-seq-1'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة'],
+              accepts_quiet_waiting: false,
+              required_evidence: ['target_item_identified', 'appropriate_channel_used'],
+              verification_rubric_ar:
+                'أن يحدد الطفل بطاقة الخطوة الأولى («أولاً: نأخذ الكتاب») تمهيداً للتسلسل الثنائي.',
+            },
             instructionNote: 'اختيار بطاقة الكتاب كخطوة أولى.',
             mainSymbol: '📘',
             cards: [
-              { id: 'cp-seq-1', label: 'كِتَابْ', symbol: '📘', category: 'أدوات مدرسية', spokenText: 'أَوَّلاً، نَأْخُذُ الكِتَابْ.', isTarget: true },
-              { id: 'cp-seq-2', label: 'قَلَمْ', symbol: '✏️', category: 'أدوات مدرسية', spokenText: 'ثَانِياً، نُمْسِكُ القَلَمْ.' },
+              {
+                id: 'cp-seq-1',
+                label: 'كِتَابْ',
+                symbol: '📘',
+                category: 'أدوات مدرسية',
+                spokenText: 'أَوَّلاً، نَأْخُذُ الكِتَابْ.',
+                isTarget: true,
+              },
+              {
+                id: 'cp-seq-2',
+                label: 'قَلَمْ',
+                symbol: '✏️',
+                category: 'أدوات مدرسية',
+                spokenText: 'ثَانِياً، نُمْسِكُ القَلَمْ.',
+              },
             ],
             SimplifiedFallbacks: FALLBACK_PROMPTS.classroom_participation[1],
           },
           {
             step_id: 2,
             title: 'المرحلة 2: ترتيب الحدثين مع صديق',
-            defaultPrompt: 'الآنَ لَدَيْنَا عَمَلٌ مُشْتَرَكْ، مَنْ يُسَاعِدُ صَدِيقَهُ فِي تَرْتِيبِ البِطَاقَتَيْنْ؟',
+            defaultPrompt:
+              'الآنَ لَدَيْنَا عَمَلٌ مُشْتَرَكْ، مَنْ يُسَاعِدُ صَدِيقَهُ فِي تَرْتِيبِ البِطَاقَتَيْنْ؟',
+            initialPromptsByLevel: {
+              1: 'رَتِّبِ الحَدَثَيْنِ مَعَ صَدِيقِكْ.',
+              2: 'أَوَّلاً نَفْتَحُ الكِتَابْ، وَثَانِياً نَقْرَأُ الدَّرْسَ مَعَ صَدِيقِنَا.',
+              3: 'الآنَ لَدَيْنَا عَمَلٌ مُشْتَرَكْ، مَنْ يُسَاعِدُ صَدِيقَهُ فِي تَرْتِيبِ البِطَاقَتَيْنْ؟',
+            },
+            objective: {
+              objective_id: 'OBJ_PART_SEQ_S2',
+              objective_title:
+                'التعاون الثنائي مع زميل في ترتيب الحدثين (نفتح الكتاب ثم نقرأ الدرس)',
+              objective_type: 'compound_cooperative',
+              target_card_ids: ['cp-seq-j1', 'cp-seq-j2'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة', 'تفاعل مع زميل'],
+              accepts_quiet_waiting: false,
+              required_evidence: [
+                'target_item_identified',
+                'communication_directed_to_peer',
+                'joint_task_completed',
+                'appropriate_channel_used',
+              ],
+              verification_rubric_ar:
+                'أن يرتب الطفل مع زميله البطاقة الأولى («أولاً: نفتح الكتاب») والبطاقة الثانية («ثانياً: نقرأ الدرس») بالتعاون.',
+            },
             instructionNote: 'يرتب طفلان معاً البطاقة الأولى والبطاقة الثانية بالتعاون.',
             mainSymbol: '🧑‍🤝‍🧑',
             cards: [
-              { id: 'cp-seq-j1', label: 'أَوَّلاً: نَفْتَحُ الكِتَابْ', symbol: '📘', category: 'تعاون', spokenText: 'أَوَّلاً، نَفْتَحُ الكِتَابْ.', isTarget: true },
-              { id: 'cp-seq-j2', label: 'ثَانِياً: نَقْرَأُ الدَّرْسْ', symbol: '✏️', category: 'تعاون', spokenText: 'ثَانِياً، نَقْرَأُ الدَّرْسْ.', isTarget: true },
+              {
+                id: 'cp-seq-j1',
+                label: 'أَوَّلاً: نَفْتَحُ الكِتَابْ',
+                symbol: '📘',
+                category: 'تعاون',
+                spokenText: 'أَوَّلاً، نَفْتَحُ الكِتَابْ.',
+                isTarget: true,
+              },
+              {
+                id: 'cp-seq-j2',
+                label: 'ثَانِياً: نَقْرَأُ الدَّرْسْ',
+                symbol: '✏️',
+                category: 'تعاون',
+                spokenText: 'ثَانِياً، نَقْرَأُ الدَّرْسْ.',
+                isTarget: true,
+              },
             ],
             SimplifiedFallbacks: FALLBACK_PROMPTS.classroom_participation[2],
             requiresPeerCooperationCheck: true,
@@ -1162,10 +2293,38 @@ export const ACTIVITIES_CURRICULUM: ActivityDefinition[] = [
             step_id: 3,
             title: 'المرحلة 3: توثيق التعاون والغلق',
             defaultPrompt: 'شُكْراً لَكُمْ يَا أَصْدِقَاءْ، عَلَى هَذَا التَّعَاوُنِ الجَمِيلْ.',
+            initialPromptsByLevel: {
+              1: 'شُكْراً عَلَى التَّرْتِيبْ.',
+              2: 'شُكْراً لَكُمَا عَلَى تَرْتِيبِ الحَدَثَيْنِ بِتَعَاوُنٍ هَادِئْ.',
+              3: 'شُكْراً لَكُمْ يَا أَصْدِقَاءْ، عَلَى هَذَا التَّعَاوُنِ الجَمِيلْ.',
+            },
+            objective: {
+              objective_id: 'OBJ_PART_SEQ_S3',
+              objective_title: 'إتمام التعاون الصفي الواقعي وغلق نشاط ترتيب الحدثين',
+              objective_type: 'compound_cooperative',
+              target_card_ids: ['cp-seq-end'],
+              accepted_channels: ['كلام', 'اختيار صورة', 'إشارة', 'تفاعل مع زميل'],
+              accepts_quiet_waiting: true,
+              required_evidence: [
+                'communication_directed_to_peer',
+                'joint_task_completed',
+                'closing_routine_acknowledged',
+                'appropriate_channel_used',
+              ],
+              verification_rubric_ar:
+                'أن يؤكد المعلم حصول التعاون الفعلي بين الزميلين في ترتيب الحدثين ويغلق النشاط بهدوء.',
+            },
             instructionNote: 'تأكيد التعاون الفعلي بين الزميلين وإغلاق النشاط.',
             mainSymbol: '🌟',
             cards: [
-              { id: 'cp-seq-end', label: 'شُكْراً عَلَى التَّعَاوُنْ', symbol: '🤝', category: 'غلق', spokenText: 'شُكْراً عَلَى التَّعَاوُنِ الهَادِئْ.', isTarget: true },
+              {
+                id: 'cp-seq-end',
+                label: 'شُكْراً عَلَى التَّعَاوُنْ',
+                symbol: '🤝',
+                category: 'غلق',
+                spokenText: 'شُكْراً عَلَى التَّعَاوُنِ الهَادِئْ.',
+                isTarget: true,
+              },
             ],
             SimplifiedFallbacks: FALLBACK_PROMPTS.classroom_participation[3],
             requiresPeerCooperationCheck: true,
