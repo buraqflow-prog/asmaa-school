@@ -14,6 +14,7 @@ import {
 import {
   classifySupabaseError,
   DualSyncDatabase,
+  STORAGE_KEYS,
   StorageLike,
   SUPABASE_ADAPTIVE_MIGRATION_SQL,
 } from './database';
@@ -763,6 +764,92 @@ export async function runPhase2ATests(): Promise<{ passed: number; results: stri
       classifySupabaseError({ code: '42P01', message: 'relation does not exist' }).category ===
         'missing_table',
       'classifySupabaseError must detect missing_table'
+    );
+  });
+
+  // 11. تحديث السجل الأب الموجود في Supabase فقط (غير موجود في localStorage) عند وصول محاولة تالية مرتبطة عبر parent_turn_id
+  await test('11. تحديث next_turn_outcome للسجل الأب الموجود في Supabase Mock فقط عند وصول محاولة مرتبطة عبر parent_turn_id', async () => {
+    const storage = new MockStorage();
+    const mockSupa = createMockSupabase('online_ok');
+
+    // Seed parent trace ONLY in Supabase remoteStore (NOT in localStorage)
+    const cloudOnlyParentTrace = createSampleTrace({
+      trace_id: 'TRC-CLOUD-PARENT-1',
+      turn_id: 'TRN-CLOUD-PARENT-1',
+      observation_id: 'OBS-CLOUD-PARENT-1',
+      observed_behavior: 'عدم ظهور استجابة',
+      objective_achieved: false,
+      suggested_objective_achieved: false,
+      triggered_rule_id: 'R7_NO_RESPONSE_SCAFFOLD',
+      next_turn_outcome: 'pending',
+      created_at: '2026-12-06T10:00:00.000Z',
+      updated_at: '2026-12-06T10:00:00.000Z',
+    });
+    mockSupa.remoteStore['adaptive_traces'].push(
+      cloudOnlyParentTrace as unknown as Record<string, unknown>
+    );
+
+    const dbInstance = new DualSyncDatabase({
+      client: mockSupa.client,
+      storage,
+    });
+
+    // Confirm localStorage initially does NOT have TRC-CLOUD-PARENT-1
+    const rawBefore = JSON.parse(
+      storage.getItem(STORAGE_KEYS.adaptive_traces) || '[]'
+    ) as AdaptiveTraceRecord[];
+    assertCondition(
+      !rawBefore.some((t) => t.trace_id === 'TRC-CLOUD-PARENT-1'),
+      'Precondition: parent trace must exist ONLY in Supabase Mock and not in localStorage'
+    );
+
+    // Insert follow-up trace linked via parent_turn_id = 'TRN-CLOUD-PARENT-1'
+    const followUpTrace = createSampleTrace({
+      trace_id: 'TRC-FOLLOWUP-CHILD-2',
+      turn_id: 'TRN-FOLLOWUP-CHILD-2',
+      observation_id: 'OBS-FOLLOWUP-CHILD-2',
+      parent_turn_id: 'TRN-CLOUD-PARENT-1',
+      observed_behavior: 'تحقق الهدف',
+      objective_achieved: true,
+      suggested_objective_achieved: true,
+      triggered_rule_id: 'R3_OBJECTIVE_ACHIEVED',
+      created_at: '2026-12-06T10:03:00.000Z',
+      updated_at: '2026-12-06T10:03:00.000Z',
+    });
+
+    await dbInstance.insertAdaptiveTrace(followUpTrace);
+
+    // 1. Verify local copy of parent trace is now present and updated with next_turn_outcome = 'improved_achieved'
+    const localAfter = JSON.parse(
+      storage.getItem(STORAGE_KEYS.adaptive_traces) || '[]'
+    ) as AdaptiveTraceRecord[];
+    const localParent = localAfter.find((t) => t.trace_id === 'TRC-CLOUD-PARENT-1');
+    assertCondition(
+      Boolean(localParent) && localParent!.next_turn_outcome === 'improved_achieved',
+      `Expected local copy of cloud parent trace to be retrieved and updated to 'improved_achieved', got ${localParent?.next_turn_outcome}`
+    );
+
+    // 2. Verify cloud copy in Supabase Mock is also updated with next_turn_outcome = 'improved_achieved'
+    const remoteParent = mockSupa.remoteStore['adaptive_traces'].find(
+      (r) => r.trace_id === 'TRC-CLOUD-PARENT-1'
+    );
+    assertCondition(
+      Boolean(remoteParent) && remoteParent!.next_turn_outcome === 'improved_achieved',
+      `Expected cloud copy of parent trace in Supabase Mock to be updated to 'improved_achieved', got ${remoteParent?.next_turn_outcome}`
+    );
+
+    // 3. Verify that calling updateParentTraceOutcome with a non-existent turn_id returns null without creating a dummy record
+    const countBeforeMissing = localAfter.length;
+    const missingResult = await dbInstance.updateParentTraceOutcome(
+      'TRN-NON-EXISTENT-999',
+      'no_change'
+    );
+    const localAfterMissing = JSON.parse(
+      storage.getItem(STORAGE_KEYS.adaptive_traces) || '[]'
+    ) as AdaptiveTraceRecord[];
+    assertCondition(
+      missingResult === null && localAfterMissing.length === countBeforeMissing,
+      'updateParentTraceOutcome must return null and never create a dummy record when parent turn_id does not exist'
     );
   });
 

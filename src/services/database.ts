@@ -1497,16 +1497,16 @@ export class DualSyncDatabase {
 
   /**
    * Updates `next_turn_outcome` on the parent trace identified by `parent_turn_id`.
+   * Queries `getAdaptiveTraces({ turn_id: parent_turn_id })` so that parent traces
+   * existing either locally or in Supabase cloud are retrieved, merged into localStorage,
+   * and updated via `updateAdaptiveTrace()` without creating any dummy record if not found.
    */
   public async updateParentTraceOutcome(
     parent_turn_id: string,
     outcome: NextTurnOutcome
   ): Promise<AdaptiveTraceRecord | null> {
-    const list = this.readLocal<AdaptiveTraceRecord>(
-      STORAGE_KEYS.adaptive_traces,
-      []
-    );
-    const parentTrace = list.find((t) => t.turn_id === parent_turn_id);
+    const matches = await this.getAdaptiveTraces({ turn_id: parent_turn_id });
+    const parentTrace = matches.find((t) => t.turn_id === parent_turn_id);
     if (!parentTrace) return null;
     return this.updateAdaptiveTrace(parentTrace.trace_id, {
       next_turn_outcome: outcome,
