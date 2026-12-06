@@ -4,20 +4,53 @@ import path from 'path';
 import dotenv from 'dotenv';
 import { GoogleGenAI } from '@google/genai';
 import {
+  CLASSROOM_PARTICIPATION_ANIMALS_STEP1_FALLBACKS,
+  CLASSROOM_PARTICIPATION_COLORS_STEP1_FALLBACKS,
+  FALLBACK_PROMPTS,
   getVariedFallbackPrompt,
   INTERACTION_MECHANICS_LABELS,
   stripArabicDiacritics,
   validateOutput,
 } from './src/data/curriculum';
-import { ActivityId, LanguageLevel } from './src/types';
+import { ActivityId, LanguageLevel, LinguisticStrategyId } from './src/types';
 
 dotenv.config();
 
-const app = express();
+export const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
 app.use(express.json());
 
+// ==================== CONSTRAINED V2.2 SYSTEM INSTRUCTION ====================
+export const CONSTRAINED_FORMULATION_SYSTEM_INSTRUCTION = `
+<system_architecture>
+  <role_definition>
+    أنت محرك صياغة لغوية مقيد (Constrained Linguistic Formulation Engine) للمعلمة الافتراضية "أسماء" في قسم التربية الدامجة وفق منهجي TEACCH و PECS.
+    دورك الحصري هو صياغة النص العربي للتعليمة فقط وفق الاستراتيجية اللغوية المحددة لك مسبقاً من محرك التكيف (Adaptive Engine).
+    أنت لا تختار استراتيجية التكيف، ولا تغير الهدف التعليمي، ولا تصدر أي تفسيرات سريرية أو نفسية أو ادعاءات علاجية.
+  </role_definition>
+
+  <strict_formulation_rules>
+    1. الالتزام التام بالهدف التعليمي المحدد (objectiveTitle) دون تغييره أو توسيعه.
+    2. الالتزام الصارم بالمستوى اللغوي المطلوب (1 أو 2 أو 3).
+    3. الالتزام الحرفي باستراتيجية الصياغة المحددة (linguisticStrategy) دون استبدالها بآلية أخرى.
+    4. استخدام البطاقات الموجودة في القائمة المعتمدة (approvedCardsList) فقط.
+    5. يُمنع منعاً باتاً إدخال بطاقات أو أشياء أو مفاهيم جديدة غير موجودة في القائمة المعتمدة.
+    6. عدم تغيير الهدف التعليمي تحت أي ظرف.
+    7. عدم طلب الكلام اللفظي من طفل يعتمد التواصل البصري / البطاقات.
+    8. عدم إجبار الطفل على إكمال الكلمات.
+    9. عدم تفسير صمت الطفل نفسياً أو سلوكياً.
+    10. عدم إصدار تشخيصات أو ادعاءات علاجية أو استخدام أي مفردات طبية/تشخيصية.
+    11. تجنب تكرار أي جملة من الجمل السابقة (previousPrompts).
+    12. صياغة جملة واحدة أو جملتين قصيرتين كحد أقصى، وبحد أقصى 15 كلمة إجمالاً.
+    13. استخدام العربية الفصحى البسيطة مع التشكيل الكامل وتسكين أواخر الكلمات (ْ) للنطق الصوتي الواضح (TTS).
+    14. استخدام جمل حرفية وواضحة ومباشرة، وتجنب المجاز والاستعارات والتعابير الملتبسة.
+    15. عدم الخلط بين وسائل الدعم البصرية التي يطبقها التطبيق وبين استراتيجية الصياغة اللغوية النصية.
+  </strict_formulation_rules>
+</system_architecture>
+`.trim();
+
+// Legacy system instruction kept ONLY for the temporary legacy adapter until App.tsx is updated in Phase 3
 export const ASMAE_SYSTEM_INSTRUCTION = `
 <system_architecture>
   <role_definition>
@@ -44,7 +77,35 @@ export const ASMAE_SYSTEM_INSTRUCTION = `
 </knowledge_base>
 `.trim();
 
-function getGenAIClient(): GoogleGenAI | null {
+export interface GenAIClientLike {
+  models: {
+    generateContent(params: {
+      model: string;
+      contents: string;
+      config?: {
+        systemInstruction?: string;
+        temperature?: number;
+      };
+    }): Promise<{ text?: string }>;
+  };
+}
+
+let customGenAIClientFactory: (() => GenAIClientLike | null) | null = null;
+
+/**
+ * Allows injecting a mock Gemini client during automated server unit tests
+ * without consuming real Gemini API quota.
+ */
+export function setGenAIClientFactoryForTesting(
+  factory: (() => GenAIClientLike | null) | null
+): void {
+  customGenAIClientFactory = factory;
+}
+
+export function getGenAIClient(): GenAIClientLike | null {
+  if (customGenAIClientFactory) {
+    return customGenAIClientFactory();
+  }
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
     return null;
@@ -59,7 +120,641 @@ function getGenAIClient(): GoogleGenAI | null {
   });
 }
 
-const MECHANIC_INSTRUCTIONS: Array<{ title: string; directive: string }> = [
+// ==================== V2.2 CONSTRAINED FORMULATION CONTRACT & VALIDATION ====================
+
+export const ALLOWED_LINGUISTIC_STRATEGIES: readonly LinguisticStrategyId[] = [
+  'core_reduction',
+  'binary_choice_phrasing',
+  'linguistic_modeling',
+  'rhythmic_cloze',
+] as const;
+
+export const ALLOWED_ACTIVITY_IDS: readonly ActivityId[] = [
+  'greeting',
+  'turn_taking',
+  'classroom_participation',
+] as const;
+
+export const ALLOWED_COMMUNICATION_MODES: readonly string[] = [
+  'لفظي',
+  'بصري / بطاقات',
+  'إشارة + لفظي محدود',
+  'متنوع',
+] as const;
+
+export const STRATEGY_DIRECTIVES: Record<
+  LinguisticStrategyId,
+  {
+    labelAr: string;
+    directiveAr: string;
+    defaultTechnicalNoteAr: string;
+  }
+> = {
+  core_reduction: {
+    labelAr: 'اختصار التعليمة المحورية (core_reduction)',
+    directiveAr:
+      'اختصار التعليمة إلى فعل واضح ومباشر واسم محسوس مرتبط بالبطاقة المعتمدة دون مقدمات طويلة.',
+    defaultTechnicalNoteAr: 'اختصار التعليمة إلى فعل مباشر واسم البطاقة.',
+  },
+  binary_choice_phrasing: {
+    labelAr: 'صياغة التخيير الثنائي المباشر (binary_choice_phrasing)',
+    directiveAr:
+      'صياغة تخيير مباشر وواضح بين بطاقتين موجودتين فعلياً في القائمة المعتمدة (approvedCardsList) باستخدام "أَمْ".',
+    defaultTechnicalNoteAr: 'صياغة تخيير مباشر بين بطاقتين معتمدتين في الخطوة.',
+  },
+  linguistic_modeling: {
+    labelAr: 'النمذجة اللغوية المباشرة (linguistic_modeling)',
+    directiveAr:
+      'تقديم نموذج لغوي قصير وواضح يرتبط بالبطاقة المستهدفة دون اشتراط أن يقلده الطفل لفظياً ودون صيغة سؤال استجوابي.',
+    defaultTechnicalNoteAr: 'تقديم نموذج لغوي قصير وواضح دون اشتراط التقليد اللفظي.',
+  },
+  rhythmic_cloze: {
+    labelAr: 'الإكمال اللفظي الإيقاعي الموجه (rhythmic_cloze)',
+    directiveAr:
+      'استخدام صياغة إيقاعية ممهدة تترك الكلمة المفتاحية المرتبطة بالبطاقة في نهاية الجملة بصورة لطيفة وغير قسرية.',
+    defaultTechnicalNoteAr: 'صياغة إيقاعية موجهة مرتبطة بالبطاقة المستهدفة.',
+  },
+};
+
+export const LEVEL_DESCRIPTIONS: Record<LanguageLevel, string> = {
+  1: 'المستوى اللغوي 1 (بسيط جداً: من كلمتين إلى 5 كلمات فقط، لغة حسية وحرفية ومباشرة)',
+  2: 'المستوى اللغوي 2 (متوسط البساطة المهيكل: جملة قصيرة من 4 إلى 8 كلمات واضحة وحرفية)',
+  3: 'المستوى اللغوي 3 (طبيعي مهيكل: جملة أو جملتان قصيرتان من 6 إلى 12 كلمة بلغة عربية فصحى واضحة ومباشرة)',
+};
+
+export const UNAPPROVED_OBJECT_GUARD_LIST: readonly string[] = [
+  'تفاحة',
+  'موزة',
+  'سيارة',
+  'قطار',
+  'طائرة',
+  'كعكة',
+  'حليب',
+  'عصير',
+  'دراجة',
+  'كرة',
+  'سمكة',
+  'عصفور',
+  'فيل',
+  'أسد',
+];
+
+export const VERBAL_SPEECH_DEMAND_PATTERNS: readonly RegExp[] = [
+  /انطق/i,
+  /تكلم/i,
+  /تحدث/i,
+  /قل بصوت/i,
+  /ردد بصوت/i,
+  /قل لي/i,
+];
+
+export interface ConstrainedSimplifyRequest {
+  activityId: ActivityId;
+  variation: string;
+  stepId: number;
+  objectiveId: string;
+  objectiveTitle: string;
+  originalPrompt: string;
+  languageLevel: LanguageLevel;
+  communicationMode: 'لفظي' | 'بصري / بطاقات' | 'إشارة + لفظي محدود' | 'متنوع';
+  linguisticStrategy: LinguisticStrategyId;
+  approvedCardsList: string[];
+  targetCardLabel?: string;
+  previousPrompts: string[];
+  allowRhythmicClozeForNonVerbal?: boolean;
+  policyConfig?: {
+    allowRhythmicClozeForNonVerbal?: boolean;
+  };
+}
+
+export interface ConstrainedSimplifyResponse {
+  simplifiedPrompt: string;
+  linguisticChangeNote: string;
+  source: 'gemini_generated_rule_checked' | 'fallback_safe';
+}
+
+export interface ContractValidationResult {
+  valid: boolean;
+  statusCode: 200 | 400 | 422;
+  errorCode?: string;
+  errorMessage?: string;
+  normalizedRequest?: ConstrainedSimplifyRequest;
+}
+
+/**
+ * Determines whether a request body is intended for the v2.2 Constrained Contract
+ * or is a legacy snake_case request from the un-updated App.tsx.
+ */
+export function isV2ConstrainedContractBody(body: Record<string, unknown>): boolean {
+  if (!body || typeof body !== 'object') return false;
+  const hasV2Field =
+    'linguisticStrategy' in body ||
+    'objectiveId' in body ||
+    'objectiveTitle' in body ||
+    'communicationMode' in body ||
+    'activityId' in body ||
+    'languageLevel' in body ||
+    'approvedCardsList' in body ||
+    'targetCardLabel' in body ||
+    'originalPrompt' in body;
+  return hasV2Field;
+}
+
+/**
+ * Normalizes Arabic text for card label comparison (removes Tashkeel and extra punctuation).
+ */
+export function normalizeArabicCardLabel(text: string): string {
+  return stripArabicDiacritics(String(text || ''))
+    .replace(/[.!؟?,،:؛"'«»()[\]]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Validates the v2.2 Constrained Formulation request contract before any Gemini call.
+ * Returns HTTP 400 or 422 with a clear Arabic error message if invalid.
+ */
+export function validateConstrainedSimplifyRequest(
+  rawBody: Record<string, unknown>
+): ContractValidationResult {
+  const activityId = rawBody.activityId;
+  if (
+    typeof activityId !== 'string' ||
+    !ALLOWED_ACTIVITY_IDS.includes(activityId as ActivityId)
+  ) {
+    return {
+      valid: false,
+      statusCode: 400,
+      errorCode: 'INVALID_ACTIVITY_ID',
+      errorMessage: 'حقل activityId غير صالح أو مفقود.',
+    };
+  }
+
+  const variation =
+    typeof rawBody.variation === 'string' ? rawBody.variation.trim() : '';
+  if (!variation) {
+    return {
+      valid: false,
+      statusCode: 400,
+      errorCode: 'MISSING_VARIATION',
+      errorMessage: 'حقل variation مطلوب ولا يمكن أن يكون فارغاً.',
+    };
+  }
+
+  const stepId = Number(rawBody.stepId);
+  if (!Number.isInteger(stepId) || stepId < 1 || stepId > 10) {
+    return {
+      valid: false,
+      statusCode: 400,
+      errorCode: 'INVALID_STEP_ID',
+      errorMessage: 'حقل stepId يجب أن يكون رقماً صحيحاً موجباً.',
+    };
+  }
+
+  const objectiveId =
+    typeof rawBody.objectiveId === 'string' ? rawBody.objectiveId.trim() : '';
+  const objectiveTitle =
+    typeof rawBody.objectiveTitle === 'string' ? rawBody.objectiveTitle.trim() : '';
+  if (!objectiveId || !objectiveTitle) {
+    return {
+      valid: false,
+      statusCode: 422,
+      errorCode: 'MISSING_OBJECTIVE',
+      errorMessage:
+        'الطلب غير صالح: يجب تحديد الهدف التعليمي (objectiveId و objectiveTitle).',
+    };
+  }
+
+  const originalPrompt =
+    typeof rawBody.originalPrompt === 'string' ? rawBody.originalPrompt.trim() : '';
+  if (!originalPrompt) {
+    return {
+      valid: false,
+      statusCode: 400,
+      errorCode: 'MISSING_ORIGINAL_PROMPT',
+      errorMessage: 'حقل originalPrompt مطلوب.',
+    };
+  }
+
+  const languageLevel = Number(rawBody.languageLevel);
+  if (![1, 2, 3].includes(languageLevel)) {
+    return {
+      valid: false,
+      statusCode: 422,
+      errorCode: 'INVALID_LANGUAGE_LEVEL',
+      errorMessage: 'حقل languageLevel غير صالح؛ القيم المسموحة حصراً هي 1 أو 2 أو 3.',
+    };
+  }
+
+  const communicationMode =
+    typeof rawBody.communicationMode === 'string'
+      ? rawBody.communicationMode.trim()
+      : '';
+  if (!ALLOWED_COMMUNICATION_MODES.includes(communicationMode)) {
+    return {
+      valid: false,
+      statusCode: 422,
+      errorCode: 'INVALID_COMMUNICATION_MODE',
+      errorMessage: 'حقل communicationMode غير صالح أو غير معروف.',
+    };
+  }
+
+  const linguisticStrategy =
+    typeof rawBody.linguisticStrategy === 'string'
+      ? rawBody.linguisticStrategy.trim()
+      : '';
+  if (
+    !ALLOWED_LINGUISTIC_STRATEGIES.includes(
+      linguisticStrategy as LinguisticStrategyId
+    )
+  ) {
+    return {
+      valid: false,
+      statusCode: 422,
+      errorCode: 'INVALID_LINGUISTIC_STRATEGY',
+      errorMessage: `استراتيجية الصياغة اللغوية غير معروفة أو غير مسموحة. الاستراتيجيات المسموحة حصراً: ${ALLOWED_LINGUISTIC_STRATEGIES.join(', ')}.`,
+    };
+  }
+
+  if (
+    !Array.isArray(rawBody.approvedCardsList) ||
+    rawBody.approvedCardsList.length === 0 ||
+    !rawBody.approvedCardsList.every(
+      (c) => typeof c === 'string' && c.trim().length > 0
+    )
+  ) {
+    return {
+      valid: false,
+      statusCode: 422,
+      errorCode: 'INVALID_APPROVED_CARDS_LIST',
+      errorMessage:
+        'حقل approvedCardsList يجب أن يكون مصفوفة غير فارغة من البطاقات المعتمدة.',
+    };
+  }
+
+  const approvedCardsList = (rawBody.approvedCardsList as string[]).map((c) =>
+    c.trim()
+  );
+
+  // Check targetCardLabel membership in approvedCardsList (ignoring diacritics)
+  let targetCardLabel: string | undefined = undefined;
+  if (
+    rawBody.targetCardLabel !== undefined &&
+    rawBody.targetCardLabel !== null &&
+    String(rawBody.targetCardLabel).trim() !== ''
+  ) {
+    targetCardLabel = String(rawBody.targetCardLabel).trim();
+    const normalizedTarget = normalizeArabicCardLabel(targetCardLabel);
+    const normalizedApproved = approvedCardsList.map((c) =>
+      normalizeArabicCardLabel(c)
+    );
+    if (!normalizedApproved.includes(normalizedTarget)) {
+      return {
+        valid: false,
+        statusCode: 422,
+        errorCode: 'TARGET_CARD_NOT_IN_APPROVED_LIST',
+        errorMessage: `البطاقة المستهدفة (${targetCardLabel}) غير موجودة في قائمة البطاقات المعتمدة (approvedCardsList).`,
+      };
+    }
+  }
+
+  // Check rhythmic_cloze policy restriction for visual/card communication mode
+  const policyObj =
+    typeof rawBody.policyConfig === 'object' && rawBody.policyConfig !== null
+      ? (rawBody.policyConfig as Record<string, unknown>)
+      : {};
+  const allowRhythmicCloze =
+    rawBody.allowRhythmicClozeForNonVerbal === true ||
+    policyObj.allowRhythmicClozeForNonVerbal === true;
+
+  if (
+    linguisticStrategy === 'rhythmic_cloze' &&
+    communicationMode === 'بصري / بطاقات' &&
+    !allowRhythmicCloze
+  ) {
+    return {
+      valid: false,
+      statusCode: 422,
+      errorCode: 'RHYTHMIC_CLOZE_FORBIDDEN_FOR_VISUAL_MODE',
+      errorMessage:
+        'استراتيجية الإكمال اللفظي (rhythmic_cloze) غير مسموحة لنمط التواصل (بصري / بطاقات) إلا بتصريح صريح في إعدادات السياسة التربوية (allowRhythmicClozeForNonVerbal: true).',
+    };
+  }
+
+  const previousPrompts = Array.isArray(rawBody.previousPrompts)
+    ? rawBody.previousPrompts
+        .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+        .map((p) => p.trim())
+    : [];
+
+  return {
+    valid: true,
+    statusCode: 200,
+    normalizedRequest: {
+      activityId: activityId as ActivityId,
+      variation,
+      stepId,
+      objectiveId,
+      objectiveTitle,
+      originalPrompt,
+      languageLevel: languageLevel as LanguageLevel,
+      communicationMode:
+        communicationMode as ConstrainedSimplifyRequest['communicationMode'],
+      linguisticStrategy: linguisticStrategy as LinguisticStrategyId,
+      approvedCardsList,
+      targetCardLabel,
+      previousPrompts,
+      allowRhythmicClozeForNonVerbal: allowRhythmicCloze,
+    },
+  };
+}
+
+/**
+ * Checks whether a candidate simplified prompt satisfies post-generation rules:
+ * 1. Passes `validateOutput` (<= 2 sentences, <= 15 words, no forbidden words).
+ * 2. Not a duplicate of `originalPrompt` or `previousPrompts` after stripping Tashkeel.
+ * 3. Does not demand verbal speech from a `'بصري / بطاقات'` child.
+ * 4. Does not introduce unapproved foreign objects/cards outside `approvedCardsList`.
+ */
+export function verifyConstrainedCandidateOutput(params: {
+  candidateText: string;
+  req: ConstrainedSimplifyRequest;
+}): {
+  valid: boolean;
+  cleanedText: string;
+  rejectedReason?: string;
+} {
+  const baseValidation = validateOutput(params.candidateText);
+  if (!baseValidation.valid) {
+    return {
+      valid: false,
+      cleanedText: baseValidation.cleanedText,
+      rejectedReason: baseValidation.rejectedReason,
+    };
+  }
+
+  const normalizedCandidate = normalizeArabicCardLabel(baseValidation.cleanedText);
+  const allPrevious = [
+    params.req.originalPrompt,
+    ...(params.req.previousPrompts || []),
+  ].filter(Boolean);
+  const normalizedPrevSet = new Set(
+    allPrevious.map((p) => normalizeArabicCardLabel(p))
+  );
+
+  if (normalizedPrevSet.has(normalizedCandidate)) {
+    return {
+      valid: false,
+      cleanedText: baseValidation.cleanedText,
+      rejectedReason: 'النص المولد مكرر مع إحدى الصياغات السابقة.',
+    };
+  }
+
+  // Rule: Do not demand verbal speech from a visual/cards child
+  if (params.req.communicationMode === 'بصري / بطاقات') {
+    for (const pattern of VERBAL_SPEECH_DEMAND_PATTERNS) {
+      if (pattern.test(normalizedCandidate)) {
+        return {
+          valid: false,
+          cleanedText: baseValidation.cleanedText,
+          rejectedReason:
+            'النص يطلب نطقاً لفظياً مباشراً من طفل يعتمد نمط التواصل البصري / البطاقات.',
+        };
+      }
+    }
+  }
+
+  // Rule: Do not introduce unapproved objects/cards that are not in approvedCardsList or originalPrompt
+  const approvedCorpusNormalized = normalizeArabicCardLabel(
+    [
+      params.req.originalPrompt,
+      params.req.objectiveTitle,
+      ...params.req.approvedCardsList,
+    ].join(' ')
+  );
+
+  for (const unapprovedWord of UNAPPROVED_OBJECT_GUARD_LIST) {
+    if (
+      normalizedCandidate.includes(unapprovedWord) &&
+      !approvedCorpusNormalized.includes(unapprovedWord)
+    ) {
+      return {
+        valid: false,
+        cleanedText: baseValidation.cleanedText,
+        rejectedReason: `النص أدخل عنصراً غير معتمد خارج بطاقات الخطوة: (${unapprovedWord}).`,
+      };
+    }
+  }
+
+  return {
+    valid: true,
+    cleanedText: baseValidation.cleanedText,
+  };
+}
+
+/**
+ * Selects a strategy-aligned fallback prompt from the curriculum fallback dictionary
+ * ONLY if it matches the requested strategy, approved cards, and is not a duplicate.
+ * Otherwise falls back safely to the approved `originalPrompt` with `source: 'fallback_safe'`.
+ */
+export function selectStrategyAlignedFallbackPrompt(
+  req: ConstrainedSimplifyRequest
+): ConstrainedSimplifyResponse {
+  const strategyToFallbackIndex: Record<LinguisticStrategyId, number> = {
+    core_reduction: 0,
+    rhythmic_cloze: 1,
+    linguistic_modeling: 3,
+    binary_choice_phrasing: 4,
+  };
+
+  let stepOptions =
+    FALLBACK_PROMPTS[req.activityId]?.[req.stepId]?.[req.languageLevel] || [];
+
+  if (req.activityId === 'classroom_participation' && req.stepId === 1) {
+    if (req.variation === 'ألوان') {
+      stepOptions =
+        CLASSROOM_PARTICIPATION_COLORS_STEP1_FALLBACKS[req.languageLevel] || [];
+    } else if (req.variation === 'حيوانات مألوفة') {
+      stepOptions =
+        CLASSROOM_PARTICIPATION_ANIMALS_STEP1_FALLBACKS[req.languageLevel] || [];
+    }
+  }
+
+  const preferredIndex = strategyToFallbackIndex[req.linguisticStrategy];
+  const candidateFromDict = stepOptions[preferredIndex];
+
+  if (candidateFromDict) {
+    const verification = verifyConstrainedCandidateOutput({
+      candidateText: candidateFromDict,
+      req,
+    });
+    if (verification.valid) {
+      return {
+        simplifiedPrompt: verification.cleanedText,
+        linguisticChangeNote:
+          STRATEGY_DIRECTIVES[req.linguisticStrategy].defaultTechnicalNoteAr,
+        source: 'fallback_safe',
+      };
+    }
+  }
+
+  // If dictionary entry doesn't match or is already used, return the approved originalPrompt safely
+  const validatedOriginal = validateOutput(req.originalPrompt);
+  const safeOriginalText = validatedOriginal.valid
+    ? validatedOriginal.cleanedText
+    : req.originalPrompt;
+
+  return {
+    simplifiedPrompt: safeOriginalText,
+    linguisticChangeNote:
+      'تم الاحتفاظ بالتعليمة الأصلية المعتمدة (مسار الأمان الاحتياطي).',
+    source: 'fallback_safe',
+  };
+}
+
+/**
+ * Executes the v2.2 Constrained Linguistic Formulation via Gemini.
+ * - Executes ONLY the strategy provided by the Adaptive Engine (`req.linguisticStrategy`).
+ * - Never selects a strategy by `attemptIndex`.
+ * - Validates output through `verifyConstrainedCandidateOutput` (`validateOutput` + duplicate check + card/mode check).
+ */
+export async function generateRuleCheckedSimplifiedPrompt(
+  req: ConstrainedSimplifyRequest
+): Promise<ConstrainedSimplifyResponse> {
+  const ai = getGenAIClient();
+  if (!ai) {
+    return selectStrategyAlignedFallbackPrompt(req);
+  }
+
+  const strategyInfo = STRATEGY_DIRECTIVES[req.linguisticStrategy];
+  const allPrevious = Array.from(
+    new Set([req.originalPrompt, ...(req.previousPrompts || [])].filter(Boolean))
+  );
+  const forbiddenPreviousList = allPrevious
+    .map((p, idx) => `${idx + 1}. "${p}"`)
+    .join('\n');
+
+  const visualModeNote =
+    req.communicationMode === 'بصري / بطاقات'
+      ? 'تنبيه إلزامي: الطفل يستخدم التواصل البصري / البطاقات (PECS). لا تطلب منه النطق أو الكلام اللفظي، بل وجّه التعليمة لاختيار البطاقة أو الإشارة إليها.'
+      : `نمط تواصل الطفل: ${req.communicationMode}.`;
+
+  const targetCardLine = req.targetCardLabel
+    ? `- البطاقة المستهدفة في هذه الخطوة: "${req.targetCardLabel}"`
+    : `- البطاقات المعتمدة المتاحة: (${req.approvedCardsList.join('، ')})`;
+
+  const userTaskPrompt = `نفّذ صياغة لغوية مبسطة للتعليمة التالية وفق العقد المقيد:
+
+1. الهدف التعليمي الثابت (يُمنع تغييره):
+- معرف الهدف: ${req.objectiveId}
+- عنوان الهدف: ${req.objectiveTitle}
+- النشاط: ${req.activityId} (${req.variation} — الخطوة ${req.stepId})
+
+2. استراتيجية الصياغة اللغوية المحددة من محرك التكيف (التزم بها حصراً):
+- الاستراتيجية: ${strategyInfo.labelAr}
+- التوجيه: ${strategyInfo.directiveAr}
+
+3. خصائص الطفل والقيود اللغوية:
+- المستوى اللغوي: ${LEVEL_DESCRIPTIONS[req.languageLevel]}
+- ${visualModeNote}
+
+4. البطاقات البصرية المعتمدة في الخطوة (يُمنع ذكر أي بطاقة أو عنصر خارجها):
+- القائمة المعتمدة (approvedCardsList): [${req.approvedCardsList.map((c) => `"${c}"`).join(', ')}]
+${targetCardLine}
+
+5. التعليمة الأصلية والجمل السابقة الممنوع تكرارها:
+${forbiddenPreviousList}
+
+أرجع كائن JSON صالح فقط (بدون أي نص خارج JSON وبدون أي تفسير علمي أو سريري) بالحقلين التاليين فقط:
+{
+  "simplifiedPrompt": "الجملة المبسطة المشكولة مع تسكين أواخر الكلمات (ْ)، جملة أو جملتان كحد أقصى وبما لا يتجاوز 15 كلمة",
+  "linguisticChangeNote": "وصف تقني مختصر في سطر واحد يوضح التعديل اللغوي المنفذ (مثل: اختصار التعليمة إلى فعل مباشر واسم البطاقة)"
+}`;
+
+  const modelsToTry = [
+    'gemini-3.8-flash',
+    'gemini-flash-latest',
+    'gemini-3.1-flash-lite-preview',
+  ];
+
+  for (const modelName of modelsToTry) {
+    try {
+      let response;
+      try {
+        response = await ai.models.generateContent({
+          model: modelName,
+          contents: userTaskPrompt,
+          config: {
+            systemInstruction: CONSTRAINED_FORMULATION_SYSTEM_INSTRUCTION,
+            temperature: 0.4,
+          },
+        });
+      } catch (innerErr: unknown) {
+        const msg = innerErr instanceof Error ? innerErr.message : String(innerErr);
+        if (
+          msg.includes('Developer instruction') ||
+          msg.includes('systemInstruction')
+        ) {
+          response = await ai.models.generateContent({
+            model: modelName,
+            contents: `${CONSTRAINED_FORMULATION_SYSTEM_INSTRUCTION}\n\n${userTaskPrompt}`,
+            config: {
+              temperature: 0.4,
+            },
+          });
+        } else {
+          throw innerErr;
+        }
+      }
+
+      const rawText = (response.text || '').trim();
+      if (!rawText) continue;
+
+      const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) continue;
+
+      let parsedObj: Record<string, unknown>;
+      try {
+        parsedObj = JSON.parse(jsonMatch[0]) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+
+      const parsedPrompt =
+        typeof parsedObj.simplifiedPrompt === 'string'
+          ? parsedObj.simplifiedPrompt.trim()
+          : '';
+      if (!parsedPrompt) continue;
+
+      const parsedNote =
+        typeof parsedObj.linguisticChangeNote === 'string' &&
+        parsedObj.linguisticChangeNote.trim().length > 0
+          ? parsedObj.linguisticChangeNote.trim()
+          : strategyInfo.defaultTechnicalNoteAr;
+
+      const verification = verifyConstrainedCandidateOutput({
+        candidateText: parsedPrompt,
+        req,
+      });
+
+      if (verification.valid) {
+        return {
+          simplifiedPrompt: verification.cleanedText,
+          linguisticChangeNote: parsedNote,
+          source: 'gemini_generated_rule_checked',
+        };
+      }
+    } catch {
+      continue;
+    }
+  }
+
+  return selectStrategyAlignedFallbackPrompt(req);
+}
+
+// ==================== LEGACY ADAPTER (FOR UN-UPDATED App.tsx PRIOR TO PHASE 3) ====================
+
+const LEGACY_MECHANIC_INSTRUCTIONS: Array<{ title: string; directive: string }> = [
   {
     title: INTERACTION_MECHANICS_LABELS[0],
     directive:
@@ -87,7 +782,7 @@ const MECHANIC_INSTRUCTIONS: Array<{ title: string; directive: string }> = [
   },
 ];
 
-async function generateConstrainedArabicPrompt(params: {
+async function generateLegacyConstrainedArabicPrompt(params: {
   activity_id: ActivityId;
   step_id: number;
   language_level: LanguageLevel;
@@ -113,7 +808,6 @@ async function generateConstrainedArabicPrompt(params: {
   );
   const normalizedPrevSet = new Set(allPrevious.map((p) => stripArabicDiacritics(p)));
 
-  // Pick a varied non-repeating fallback in case offline or filter rejects
   const variedFallback = getVariedFallbackPrompt(
     params.activity_id,
     params.step_id,
@@ -121,9 +815,8 @@ async function generateConstrainedArabicPrompt(params: {
     allPrevious
   );
 
-  // Choose interaction mechanic based on attemptIndex (rotating across the 5 mechanics)
-  const mechanicIdx = Math.abs(params.attemptIndex) % MECHANIC_INSTRUCTIONS.length;
-  const selectedMechanic = MECHANIC_INSTRUCTIONS[mechanicIdx];
+  const mechanicIdx = Math.abs(params.attemptIndex) % LEGACY_MECHANIC_INSTRUCTIONS.length;
+  const selectedMechanic = LEGACY_MECHANIC_INSTRUCTIONS[mechanicIdx];
 
   const ai = getGenAIClient();
   if (!ai) {
@@ -140,12 +833,6 @@ async function generateConstrainedArabicPrompt(params: {
     };
   }
 
-  const levelDescriptions: Record<LanguageLevel, string> = {
-    1: 'المستوى اللغوي 1 (بسيط جداً: من كلمتين إلى 5 كلمات فقط، لغة حسية ومباشرة 100%)',
-    2: 'المستوى اللغوي 2 (متوسط البساطة المهيكل: جملة قصيرة من 4 إلى 8 كلمات واضحة وحرفية)',
-    3: 'المستوى اللغوي 3 (طبيعي مهيكل: جملة أو جملتان قصيرتان من 6 إلى 12 كلمة بلغة عربية فصحى دافئة ومباشرة)',
-  };
-
   const forbiddenPreviousList = allPrevious.map((p, idx) => `${idx + 1}. "${p}"`).join('\n');
 
   const userTaskPrompt = `المطلوب الآن تطبيق المرجع العلمي في <system_architecture> و <knowledge_base> لتوليد جملة مبسطة جديدة وتفسير علمي مخصص:
@@ -158,7 +845,7 @@ ${forbiddenPreviousList}
 
 3. سياق الموقف التعليمي:
 - النشاط: ${params.activity_id} (الخطوة رقم ${params.step_id})
-- المستوى اللغوي للطفل: ${levelDescriptions[params.language_level]}
+- المستوى اللغوي للطفل: ${LEVEL_DESCRIPTIONS[params.language_level]}
 - البطاقات البصرية المعروضة على الشاشة (PECS Cards): (${params.approved_cards_list.join('، ')})
 
 أرجعي كائن JSON صالح فقط (بدون أي نص خارج JSON) يحتوي على الحقلين التاليين:
@@ -281,7 +968,40 @@ ${forbiddenPreviousList}
   };
 }
 
+// ==================== API ROUTES ====================
+
 app.post('/api/gemini/simplify', async (req, res) => {
+  const body = (req.body || {}) as Record<string, unknown>;
+
+  // 1. V2.2 Constrained Formulation Contract Path
+  if (isV2ConstrainedContractBody(body)) {
+    const contractCheck = validateConstrainedSimplifyRequest(body);
+    if (!contractCheck.valid || !contractCheck.normalizedRequest) {
+      res.status(contractCheck.statusCode).json({
+        error: contractCheck.errorCode || 'INVALID_REQUEST_CONTRACT',
+        message:
+          contractCheck.errorMessage ||
+          'عقد الطلب غير صالح؛ لم يتم استدعاء Gemini.',
+      });
+      return;
+    }
+
+    try {
+      const result = await generateRuleCheckedSimplifiedPrompt(
+        contractCheck.normalizedRequest
+      );
+      res.json(result);
+      return;
+    } catch {
+      const fallbackResult = selectStrategyAlignedFallbackPrompt(
+        contractCheck.normalizedRequest
+      );
+      res.json(fallbackResult);
+      return;
+    }
+  }
+
+  // 2. Temporary Legacy Adapter Path (supports un-updated App.tsx snake_case requests prior to Phase 3)
   try {
     const {
       activity_id = 'greeting',
@@ -292,18 +1012,24 @@ app.post('/api/gemini/simplify', async (req, res) => {
       approved_cards_list = [],
       previousPrompts = [],
       attemptIndex = 0,
-    } = req.body || {};
+    } = body;
 
-    const result = await generateConstrainedArabicPrompt({
-      activity_id,
+    const result = await generateLegacyConstrainedArabicPrompt({
+      activity_id: (ALLOWED_ACTIVITY_IDS.includes(activity_id as ActivityId)
+        ? activity_id
+        : 'greeting') as ActivityId,
       step_id: Number(step_id) || 1,
       language_level: ([1, 2, 3].includes(Number(language_level))
         ? Number(language_level)
         : 1) as LanguageLevel,
-      support_type,
-      current_prompt,
-      approved_cards_list: Array.isArray(approved_cards_list) ? approved_cards_list : [],
-      previousPrompts: Array.isArray(previousPrompts) ? previousPrompts : [],
+      support_type: support_type === 'variation' ? 'variation' : 'simplify',
+      current_prompt: String(current_prompt || 'صَبَاحُ الخَيْرِ، يَا أَصْدِقَاءْ.'),
+      approved_cards_list: Array.isArray(approved_cards_list)
+        ? approved_cards_list.map(String)
+        : [],
+      previousPrompts: Array.isArray(previousPrompts)
+        ? previousPrompts.map(String)
+        : [],
       attemptIndex: Number(attemptIndex) || 0,
     });
 
@@ -320,7 +1046,9 @@ app.post('/api/gemini/simplify', async (req, res) => {
       source: 'fallback_safe',
       model_status: 'fallback_used',
       validation_reason:
-        error instanceof Error ? error.message : 'خطأ غير متوقع، تم استخدام التنويع الاحتياطي.',
+        error instanceof Error
+          ? error.message
+          : 'خطأ غير متوقع، تم استخدام التنويع الاحتياطي.',
     });
   }
 });
@@ -363,4 +1091,10 @@ async function startServer() {
   }
 }
 
-startServer();
+const isTestRunnerEntry =
+  process.env.ASMAE_SKIP_SERVER_LISTEN === '1' ||
+  (typeof process.argv[1] === 'string' && /\.test\.[jt]s$/i.test(process.argv[1]));
+
+if (!isTestRunnerEntry) {
+  startServer();
+}
