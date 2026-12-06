@@ -17,8 +17,8 @@ import {
 } from './types';
 import {
   ACTIVITIES_CURRICULUM,
-  FALLBACK_PROMPTS,
-  SCIENTIFIC_RATIONALES,
+  getVariedFallbackPrompt,
+  stripArabicDiacritics,
   validateOutput,
 } from './data/curriculum';
 import { db } from './services/database';
@@ -87,12 +87,17 @@ export default function App() {
   const [currentSessionId, setCurrentSessionId] = useState<string>(`SES-${Date.now().toString().slice(-5)}`);
   const [currentTurnId, setCurrentTurnId] = useState<string>(`TRN-${Date.now().toString().slice(-5)}`);
 
-  // Current Prompt, Before/After Gemini Simplification, Scientific Rationale, and Card Selection
+  // Current Prompt, Anti-Repetition History (`previousPrompts`), Dynamic Scientific Rationale, and Card Selection
   const [currentPromptText, setCurrentPromptText] = useState<string>(
     'صَبَاحُ الخَيْرِ يَا أَصْدِقَاءْ، أَهْلاً بِكُمْ فِي القِسْمْ.'
   );
+  const [previousPrompts, setPreviousPrompts] = useState<string[]>([
+    'صَبَاحُ الخَيْرِ يَا أَصْدِقَاءْ، أَهْلاً بِكُمْ فِي القِسْمْ.',
+  ]);
+  const [simplifyAttemptIndex, setSimplifyAttemptIndex] = useState<number>(0);
   const [originalPromptBeforeAI, setOriginalPromptBeforeAI] = useState<string | null>(null);
   const [scientificRationale, setScientificRationale] = useState<string | null>(null);
+  const [mechanicUsedLabel, setMechanicUsedLabel] = useState<string | null>(null);
   const [promptSource, setPromptSource] = useState<PromptSource>('static');
   const [currentSupportLevel, setCurrentSupportLevel] = useState<SupportLevel>('مستقل');
   const [visualHintActive, setVisualHintActive] = useState<boolean>(false);
@@ -188,8 +193,11 @@ export default function App() {
     const stp = vari.steps[stepIdx] || vari.steps[0];
 
     setCurrentPromptText(stp.defaultPrompt);
+    setPreviousPrompts([stp.defaultPrompt]);
+    setSimplifyAttemptIndex(0);
     setOriginalPromptBeforeAI(null);
     setScientificRationale(null);
+    setMechanicUsedLabel(null);
     setPromptSource('static');
     setCurrentSupportLevel('مستقل');
     setVisualHintActive(false);
@@ -306,7 +314,7 @@ export default function App() {
     setSystemEvents(evts);
   };
 
-  // Button 2: ✨ تبسيط الجملة بالذكاء الاصطناعي (Gemini) وفق منهج TEACCH & PECS
+  // Button 2: ✨ تبسيط لغوي تكيفي (Gemini 3.8 Flash — TEACCH & PECS)
   const handleSimplifyWithGemini = async () => {
     if (isSimplifying) return;
     if (isMuted) {
@@ -317,14 +325,21 @@ export default function App() {
     setCurrentSupportLevel('تبسيط');
     setWaitElapsedSec(0);
 
-    const beforeText = currentStep.defaultPrompt;
+    const beforeText = currentPromptText;
     setOriginalPromptBeforeAI(beforeText);
 
     const childLangLevel = currentChild?.language_level || 1;
     const approvedCardLabels = currentStep.cards.map((c) => c.label);
-    const defaultRationale =
-      SCIENTIFIC_RATIONALES[selectedActivityId]?.[currentStep.step_id]?.[childLangLevel] ||
-      'تم تطبيق منهج TEACCH وPECS: تقليص الحمل المعرفي السمعي إلى كلمات محورية (فعل مباشر + اسم محسوس) مع تسكين أواخر الكلمات للوقف الصوتي الطبيعي.';
+    const historyToBlock = Array.from(new Set([...previousPrompts, currentPromptText]));
+    const nextAttemptIdx = simplifyAttemptIndex;
+
+    // Prepare non-repeating varied fallback in case of offline network
+    const variedFallback = getVariedFallbackPrompt(
+      selectedActivityId,
+      currentStep.step_id,
+      childLangLevel,
+      historyToBlock
+    );
 
     try {
       const response = await fetch('/api/gemini/simplify', {
@@ -335,43 +350,59 @@ export default function App() {
           step_id: currentStep.step_id,
           language_level: childLangLevel,
           support_type: 'simplify',
-          current_prompt: beforeText,
+          current_prompt: currentStep.defaultPrompt,
           approved_cards_list: approvedCardLabels,
+          previousPrompts: historyToBlock,
+          attemptIndex: nextAttemptIdx,
         }),
       });
 
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+
       const data = await response.json();
-      const candidateText = data.simplified_text || data.text || '';
-      const candidateRationale = data.scientific_rationale || defaultRationale;
+      const candidateText = data.simplifiedPrompt || data.simplified_text || data.text || '';
+      const candidateRationale = data.scientificRationale || data.scientific_rationale || '';
+      const candidateMechanic = data.mechanic_used || variedFallback.mechanicName;
+
       const clientValidation = validateOutput(candidateText);
+      const isRepeatedOnClient = historyToBlock.some(
+        (prev) => stripArabicDiacritics(prev) === stripArabicDiacritics(candidateText)
+      );
 
       let finalPrompt = candidateText;
       let finalRationale = candidateRationale;
+      let finalMechanic = candidateMechanic;
       let finalSource: PromptSource =
         data.source === 'gemini_verified' ? 'gemini_verified' : 'fallback_safe';
       let finalStatus: SystemEventRecord['model_status'] =
-        data.model_status || 'fallback_used';
+        data.model_status || 'gemini_verified';
 
-      if (!clientValidation.valid) {
-        finalPrompt =
-          currentStep.SimplifiedFallbacks[childLangLevel] ||
-          FALLBACK_PROMPTS[selectedActivityId]?.[currentStep.step_id]?.[childLangLevel] ||
-          beforeText;
-        finalRationale = defaultRationale;
+      if (!clientValidation.valid || isRepeatedOnClient) {
+        finalPrompt = variedFallback.simplifiedPrompt;
+        finalRationale = variedFallback.scientificRationale;
+        finalMechanic = variedFallback.mechanicName;
         finalSource = 'fallback_safe';
-        finalStatus = 'fallback_used';
+        finalStatus = !clientValidation.valid ? 'rejected_by_filter' : 'fallback_used';
       }
 
       setCurrentPromptText(finalPrompt);
       setScientificRationale(finalRationale);
+      setMechanicUsedLabel(finalMechanic);
       setPromptSource(finalSource);
+      setPreviousPrompts((prev) => Array.from(new Set([...prev, beforeText, finalPrompt])));
+      setSimplifyAttemptIndex((prev) => prev + 1);
+
       setSystemState('PRESENTING');
       speechService.speak(finalPrompt, () => {
         setSystemState('WAITING');
       });
 
       setStatusToast(
-        `✨ تم تطبيق التبسيط العلمي (TEACCH / PECS) للمستوى اللغوي (${childLangLevel}) للطفل ${currentChild?.alias || ''}.`
+        finalSource === 'gemini_verified'
+          ? `✨ تم توليد صياغة تواصلية جديدة (${finalMechanic}) عبر Gemini للمستوى (${childLangLevel}).`
+          : `✨ تم تطبيق صياغة بديلة غير مكررة (${finalMechanic}) للمستوى (${childLangLevel}).`
       );
 
       const evts = await db.logSystemEvent({
@@ -380,23 +411,26 @@ export default function App() {
         step_id: currentStep.step_id,
         event_type: 'PROMPT_SIMPLIFY',
         model_status: finalStatus,
-        details: `تبسيط TEACCH/PECS (مستوى ${childLangLevel}): "${finalPrompt}" — التبرير العلمي: ${finalRationale}`,
+        details: `تبسيط تكيفي (مستوى ${childLangLevel} — ${finalMechanic}): "${finalPrompt}" — الأساس العلمي: ${finalRationale}`,
       });
       setSystemEvents(evts);
     } catch {
-      const fallbackPrompt =
-        currentStep.SimplifiedFallbacks[childLangLevel] ||
-        FALLBACK_PROMPTS[selectedActivityId]?.[currentStep.step_id]?.[childLangLevel] ||
-        beforeText;
-
-      setCurrentPromptText(fallbackPrompt);
-      setScientificRationale(defaultRationale);
+      setCurrentPromptText(variedFallback.simplifiedPrompt);
+      setScientificRationale(variedFallback.scientificRationale);
+      setMechanicUsedLabel(variedFallback.mechanicName);
       setPromptSource('fallback_safe');
+      setPreviousPrompts((prev) =>
+        Array.from(new Set([...prev, beforeText, variedFallback.simplifiedPrompt]))
+      );
+      setSimplifyAttemptIndex((prev) => prev + 1);
+
       setSystemState('PRESENTING');
-      speechService.speak(fallbackPrompt, () => {
+      speechService.speak(variedFallback.simplifiedPrompt, () => {
         setSystemState('WAITING');
       });
-      setStatusToast(`✨ تم تطبيق التبسيط المعتمد (TEACCH / PECS) للمستوى ${childLangLevel}.`);
+      setStatusToast(
+        `✨ تم تطبيق التنويع التكيفي المعتمد (${variedFallback.mechanicName}) للمستوى ${childLangLevel}.`
+      );
     } finally {
       setIsSimplifying(false);
     }
@@ -448,7 +482,10 @@ export default function App() {
     setSelectedCardId(null);
     setOriginalPromptBeforeAI(null);
     setScientificRationale(null);
+    setMechanicUsedLabel(null);
     setCurrentPromptText(currentStep.defaultPrompt);
+    setPreviousPrompts([currentStep.defaultPrompt]);
+    setSimplifyAttemptIndex(0);
     setCurrentTurnId(`TRN-${Date.now().toString().slice(-5)}`);
     setStatusToast(`الآن دور الطفل: ${target.avatar_symbol} ${target.alias}`);
     if (!isMuted) {
@@ -550,7 +587,7 @@ export default function App() {
     if (currentStep.isClosingStep) {
       return `الخطوة ${stepNum} من ${totalSteps} (ختام النشاط): شجع ${childName} على المشاركة الهادئة، ثم اضغط على «📝 تسجيل كيف تفاعل الطفل» أو «➡️ الانتقال للطفل التالي».`;
     }
-    return `الخطوة ${stepNum} من ${totalSteps}: اطلب من (${childName}) النظر للشاشة والاستماع لـ "أسماء". إذا لم يستجب اضغط على زر «✨ تبسيط لغوي (Gemini)»، ثم «📝 سجل استجابته» واضغط «➡️ التالي».`;
+    return `الخطوة ${stepNum} من ${totalSteps}: اطلب من (${childName}) النظر للشاشة والاستماع لـ "أسماء". في كل ضغطة على «✨ تبسيط لغوي (Gemini)» سيبتكر الذكاء الاصطناعي آلية تفاعل جديدة غير مكررة تناسب مستواه.`;
   };
 
   const displayedCards = currentStep.cards;
@@ -737,8 +774,23 @@ export default function App() {
 
                 {/* Large Speech Bubble */}
                 <div className="flex-1 w-full max-w-2xl bg-[#F7F9F9] border-2 border-[#457B9D]/30 rounded-3xl p-6 sm:p-8 text-center md:text-right space-y-5 relative">
-                  <div className="text-xs font-bold text-[#457B9D]">
-                    👩‍🏫 أسماء تقول ({currentStep.title}):
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-bold text-[#457B9D]">
+                      👩‍🏫 أسماء تقول ({currentStep.title}):
+                    </div>
+                    {promptSource !== 'static' && (
+                      <span
+                        className={`text-[11px] font-bold px-2.5 py-0.5 rounded-lg border ${
+                          promptSource === 'gemini_verified'
+                            ? 'bg-emerald-50 text-emerald-900 border-emerald-300'
+                            : 'bg-amber-50 text-amber-900 border-amber-300'
+                        }`}
+                      >
+                        {promptSource === 'gemini_verified'
+                          ? '✓ توليد ذكي موثق (gemini_verified)'
+                          : 'تنويع تكيفي آمن (fallback_safe)'}
+                      </span>
+                    )}
                   </div>
 
                   {/* Very Large Spoken Sentence */}
@@ -753,24 +805,31 @@ export default function App() {
                   {(scientificRationale ||
                     (originalPromptBeforeAI && originalPromptBeforeAI !== currentPromptText)) && (
                     <div className="bg-white border-2 border-[#52B788]/60 rounded-2xl p-4 text-right space-y-2.5 shadow-2xs">
-                      <div className="text-xs sm:text-sm font-bold text-[#1D3557] flex items-center gap-1.5">
-                        <span>🧬 الأساس العلمي للتبسيط التوليدي (منهج TEACCH / PECS)</span>
-                        <span className="text-xs font-semibold text-[#457B9D]">
-                          · المستوى اللغوي ({currentChild?.language_level || 1})
-                        </span>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-xs sm:text-sm font-bold text-[#1D3557] flex items-center gap-1.5">
+                          <span>🧬 الأساس العلمي للتبسيط التوليدي (منهج TEACCH / PECS)</span>
+                          <span className="text-xs font-semibold text-[#457B9D]">
+                            · المستوى اللغوي ({currentChild?.language_level || 1})
+                          </span>
+                        </div>
+                        {mechanicUsedLabel && (
+                          <span className="text-[11px] font-bold bg-[#EBF5FB] text-[#1D3557] border border-[#90CAF9] px-2.5 py-0.5 rounded-lg">
+                            {mechanicUsedLabel}
+                          </span>
+                        )}
                       </div>
 
                       {originalPromptBeforeAI && (
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs bg-[#F7F9F9] p-3 rounded-xl border border-slate-200/80">
                           <div className="text-slate-500">
                             <span className="font-bold block text-slate-600 mb-0.5">
-                              الجملة الأصلية قبل التبسيط:
+                              الجملة السابقة قبل التبسيط:
                             </span>
                             <span className="line-through">{originalPromptBeforeAI}</span>
                           </div>
                           <div className="text-emerald-950">
                             <span className="font-bold block text-emerald-800 mb-0.5">
-                              الجملة المبسطة (مشكولة مع تسكين الوقف):
+                              الجملة التكيفية الجديدة (غير مكررة):
                             </span>
                             <span className="font-bold text-sm">{currentPromptText}</span>
                           </div>
@@ -975,7 +1034,7 @@ export default function App() {
                   </p>
                 </button>
 
-                {/* 2. ✨ تبسيط لغوي (Gemini) وفق منهج TEACCH & PECS */}
+                {/* 2. ✨ تبسيط لغوي (Gemini 3.8 Flash) وفق منهج TEACCH & PECS */}
                 <button
                   type="button"
                   onClick={handleSimplifyWithGemini}
@@ -984,11 +1043,11 @@ export default function App() {
                 >
                   <div className="text-base font-bold text-[#1D3557]">
                     {isSimplifying
-                      ? '⏳ جاري تطبيق بروتوكول TEACCH...'
-                      : '✨ تبسيط لغوي (Gemini — TEACCH & PECS)'}
+                      ? '⏳ جاري التوليد التكيفي...'
+                      : `✨ تبسيط بالذكاء الاصطناعي (الآلية ${(simplifyAttemptIndex % 5) + 1}/5)`}
                   </div>
                   <p className="text-xs text-slate-600 leading-relaxed">
-                    تقليص الجملة إلى كلمات محورية للمستوى ({currentChild?.language_level || 1}) مع إظهار التفسير العلمي.
+                    توليد ديناميكي غير مكرر عبر Gemini للمستوى ({currentChild?.language_level || 1}) مع شرح الأساس العلمي.
                   </p>
                 </button>
 

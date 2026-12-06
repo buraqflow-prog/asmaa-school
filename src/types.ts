@@ -66,7 +66,7 @@ export interface StepDefinition {
   instructionNote: string;
   mainSymbol: string;
   cards: VisualCard[];
-  SimplifiedFallbacks: Record<LanguageLevel, string>;
+  SimplifiedFallbacks: Record<LanguageLevel, string[]>;
   requiresPeerCooperationCheck?: boolean;
   isClosingStep?: boolean;
 }
