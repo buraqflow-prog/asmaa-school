@@ -299,6 +299,54 @@ export interface AdaptiveTraceRecord {
   updated_at: string;
 }
 
+export interface AdaptiveTraceFilter {
+  child_id?: string;
+  activity_id?: ActivityId;
+  variation?: string;
+  step_id?: number;
+  objective_id?: string;
+  composite_key?: string;
+  session_id?: string;
+  turn_id?: string;
+  parent_turn_id?: string;
+}
+
+export type SyncTableName =
+  | 'children'
+  | 'sessions'
+  | 'turns'
+  | 'observations'
+  | 'system_events'
+  | 'adaptive_traces';
+
+export type SyncErrorCategory =
+  | 'network_offline'
+  | 'missing_table'
+  | 'missing_column'
+  | 'schema_or_data_error';
+
+export type SyncQueueStatus =
+  | 'pending_retry'
+  | 'blocked_missing_table'
+  | 'blocked_missing_column'
+  | 'blocked_schema_or_data';
+
+export interface SyncQueueItem {
+  id: string;
+  table: SyncTableName;
+  action: 'upsert' | 'delete';
+  payload: Record<string, unknown>;
+  primaryKey?: string;
+  recordId?: string;
+  timestamp: string;
+  retryCount: number;
+  status: SyncQueueStatus;
+  lastErrorCategory?: SyncErrorCategory | null;
+  lastErrorCode?: string | null;
+  lastErrorMessage?: string | null;
+  lastAttemptAt?: string | null;
+}
+
 // ==================== CHILD, CURRICULUM & STORAGE ENTITIES ====================
 
 export interface ChildPreferences {
