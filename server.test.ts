@@ -5,8 +5,10 @@ import {
   app,
   ConstrainedSimplifyRequest,
   GenAIClientLike,
+  selectStrategyAlignedFallbackPrompt,
   setGenAIClientFactoryForTesting,
 } from './server';
+import { validateOutput } from './src/data/curriculum';
 
 function assertCondition(condition: boolean, message: string): void {
   if (!condition) {
@@ -59,8 +61,8 @@ function createValidV2Request(
     variation: 'تحية الصباح',
     stepId: 2,
     objectiveId: 'OBJ_GREET_MORN_S2',
-    objectiveTitle: 'الاستجابة لتحية المعلمة أسماء',
-    originalPrompt: 'مَنْ يَرُدُّ التَّحِيَّةَ عَلَى أَسْمَاءْ؟',
+    objectiveTitle: 'اختيار أو نطق عبارة التحية المناسبة للموقف',
+    originalPrompt: 'عِنْدَمَا يَدْخُلُ صَدِيقُنَا إِلَى القِسْمْ، مَاذَا نَقُولُ لَهْ؟',
     languageLevel: 1,
     communicationMode: 'بصري / بطاقات',
     linguisticStrategy: 'core_reduction',
@@ -538,6 +540,358 @@ export async function runPhase2BTests(): Promise<{
           Array.isArray(unsafeCheck.data.matchedForbiddenWords) &&
           unsafeCheck.data.matchedForbiddenWords.length >= 2,
         'Expected valid=false with matchedForbiddenWords for unsafe prompt'
+      );
+    });
+
+    // 14. رفض variation غير موجودة في النشاط (بدون أي fallback إلى variations[0])
+    await test('14. رفض variation غير موجودة في النشاط (HTTP 422 UNKNOWN_VARIATION) دون أي fallback لأول مسار ودون استدعاء Gemini', async () => {
+      const mock = createMockGeminiClient(() => ({
+        text: '{"simplifiedPrompt": "لن يتم استدعاؤه"}',
+      }));
+      setGenAIClientFactoryForTesting(() => mock.client);
+
+      const { status, data } = await postJson(
+        '/api/gemini/simplify',
+        createValidV2Request({
+          activityId: 'greeting',
+          variation: 'تحية المساء غير الموجودة',
+          stepId: 2,
+        })
+      );
+
+      assertCondition(
+        status === 422 && data.error === 'UNKNOWN_VARIATION',
+        `Expected HTTP 422 UNKNOWN_VARIATION, got ${status} (${String(data.error)})`
+      );
+      assertCondition(
+        mock.stats.callCount === 0,
+        'Gemini must NOT be invoked when variation does not exist in curriculum'
+      );
+    });
+
+    // 15. رفض stepId غير موجود داخل variation المحددة
+    await test('15. رفض stepId غير موجود داخل variation المحددة (HTTP 422 UNKNOWN_STEP_FOR_VARIATION) دون استدعاء Gemini', async () => {
+      const mock = createMockGeminiClient(() => ({
+        text: '{"simplifiedPrompt": "لن يتم استدعاؤه"}',
+      }));
+      setGenAIClientFactoryForTesting(() => mock.client);
+
+      const { status, data } = await postJson(
+        '/api/gemini/simplify',
+        createValidV2Request({
+          activityId: 'turn_taking',
+          variation: 'الألوان',
+          stepId: 4, // turn_taking only has steps 1..3
+          objectiveId: 'OBJ_TURN_COLORS_S3',
+          objectiveTitle: 'إتمام روتين غلق تناوب الأدوار (الألوان)',
+        })
+      );
+
+      assertCondition(
+        status === 422 && data.error === 'UNKNOWN_STEP_FOR_VARIATION',
+        `Expected HTTP 422 UNKNOWN_STEP_FOR_VARIATION, got ${status} (${String(data.error)})`
+      );
+      assertCondition(
+        mock.stats.callCount === 0,
+        'Gemini must NOT be invoked when stepId does not exist inside variation'
+      );
+    });
+
+    // 16. رفض objectiveId لا يطابق الهدف الرسمي للخطوة
+    await test('16. رفض objectiveId لا يطابق الهدف الرسمي للخطوة (HTTP 422 OBJECTIVE_ID_MISMATCH) دون استدعاء Gemini', async () => {
+      const mock = createMockGeminiClient(() => ({
+        text: '{"simplifiedPrompt": "لن يتم استدعاؤه"}',
+      }));
+      setGenAIClientFactoryForTesting(() => mock.client);
+
+      const { status, data } = await postJson(
+        '/api/gemini/simplify',
+        createValidV2Request({
+          objectiveId: 'OBJ_GREET_MORN_S1', // Mismatches step 2
+        })
+      );
+
+      assertCondition(
+        status === 422 && data.error === 'OBJECTIVE_ID_MISMATCH',
+        `Expected HTTP 422 OBJECTIVE_ID_MISMATCH, got ${status} (${String(data.error)})`
+      );
+      assertCondition(
+        mock.stats.callCount === 0,
+        'Gemini must NOT be invoked when objectiveId mismatches curriculum step'
+      );
+    });
+
+    // 17. رفض objectiveTitle لا يطابق الهدف الرسمي للخطوة
+    await test('17. رفض objectiveTitle لا يطابق الهدف الرسمي للخطوة (HTTP 422 OBJECTIVE_TITLE_MISMATCH) دون استدعاء Gemini', async () => {
+      const mock = createMockGeminiClient(() => ({
+        text: '{"simplifiedPrompt": "لن يتم استدعاؤه"}',
+      }));
+      setGenAIClientFactoryForTesting(() => mock.client);
+
+      const { status, data } = await postJson(
+        '/api/gemini/simplify',
+        createValidV2Request({
+          objectiveTitle: 'هدف مختلف تماماً لا يطابق المنهاج الرسمي',
+        })
+      );
+
+      assertCondition(
+        status === 422 && data.error === 'OBJECTIVE_TITLE_MISMATCH',
+        `Expected HTTP 422 OBJECTIVE_TITLE_MISMATCH, got ${status} (${String(data.error)})`
+      );
+      assertCondition(
+        mock.stats.callCount === 0,
+        'Gemini must NOT be invoked when objectiveTitle mismatches curriculum step'
+      );
+    });
+
+    // 18. رفض بطاقة في approvedCardsList غير موجودة في بطاقات الخطوة الرسمية
+    await test('18. رفض بطاقة في approvedCardsList غير موجودة في بطاقات الخطوة الرسمية (HTTP 422 UNAPPROVED_CARD_NOT_IN_STEP)', async () => {
+      const mock = createMockGeminiClient(() => ({
+        text: '{"simplifiedPrompt": "لن يتم استدعاؤه"}',
+      }));
+      setGenAIClientFactoryForTesting(() => mock.client);
+
+      const { status, data } = await postJson(
+        '/api/gemini/simplify',
+        createValidV2Request({
+          approvedCardsList: ['السلام عليكم', 'قلم'], // 'قلم' belongs to turn_taking, NOT greeting step 2
+          targetCardLabel: 'السلام عليكم',
+        })
+      );
+
+      assertCondition(
+        status === 422 && data.error === 'UNAPPROVED_CARD_NOT_IN_STEP',
+        `Expected HTTP 422 UNAPPROVED_CARD_NOT_IN_STEP, got ${status} (${String(data.error)})`
+      );
+      assertCondition(
+        mock.stats.callCount === 0,
+        'Gemini must NOT be invoked when approvedCardsList contains non-step card'
+      );
+    });
+
+    // 19. رفض مخرج Gemini يحتوي اسم بطاقة رسمية غير موجودة في approvedCardsList مثل قلم أو كتاب
+    await test('19. رفض مخرج Gemini يحتوي اسم بطاقة رسمية غير معتمدة في الخطوة (مثل القلم أو الكتاب في خطوة التحية) والتحول إلى fallback_safe', async () => {
+      const mock = createMockGeminiClient(({ callIndex }) => {
+        if (callIndex === 1) {
+          return {
+            text: JSON.stringify({
+              simplifiedPrompt: 'اِخْتَرْ بِطَاقَةَ القَلَمِ الآنْ.',
+              linguisticChangeNote: 'إدخال بطاقة قلم غير معتمدة.',
+            }),
+          };
+        }
+        return {
+          text: JSON.stringify({
+            simplifiedPrompt: 'خُذِ الكِتَابَ وَأَلْقِ السَّلَامْ.',
+            linguisticChangeNote: 'إدخال بطاقة كتاب غير معتمدة.',
+          }),
+        };
+      });
+      setGenAIClientFactoryForTesting(() => mock.client);
+
+      const { status, data } = await postJson(
+        '/api/gemini/simplify',
+        createValidV2Request({
+          approvedCardsList: ['السلام عليكم', 'صباح الخير'],
+        })
+      );
+
+      assertCondition(status === 200, `Expected HTTP 200, got ${status}`);
+      assertCondition(
+        data.source === 'fallback_safe',
+        `Expected foreign curriculum card in Gemini output to be rejected and fall back to fallback_safe, got ${String(data.source)}`
+      );
+      assertCondition(
+        !String(data.simplifiedPrompt).includes('قَلَم') &&
+          !String(data.simplifiedPrompt).includes('القَلَم') &&
+          !String(data.simplifiedPrompt).includes('كِتَاب') &&
+          !String(data.simplifiedPrompt).includes('الكِتَاب'),
+        `Rejected foreign card must never appear in returned simplifiedPrompt: ${String(data.simplifiedPrompt)}`
+      );
+    });
+
+    // 20. قبول مخرج Gemini يستخدم أسماء البطاقات المعتمدة فقط مع كلمات ربط وأفعال عربية عادية
+    await test('20. قبول مخرج يستخدم أسماء البطاقات المعتمدة فقط مع كلمات ربط وأفعال عربية عادية دون رفض زائف', async () => {
+      const mock = createMockGeminiClient(() => ({
+        text: JSON.stringify({
+          simplifiedPrompt:
+            'انْظُرْ بِهُدُوءٍ ثُمَّ اخْتَرِ الكِتَابَ أَوِ المِحْفَظَةْ.',
+          linguisticChangeNote:
+            'تخيير ثنائي بين الكتاب والمحفظة باستخدام أفعال وكلمات ربط طبيعية.',
+        }),
+      }));
+      setGenAIClientFactoryForTesting(() => mock.client);
+
+      const { status, data } = await postJson('/api/gemini/simplify', {
+        activityId: 'classroom_participation',
+        variation: 'أدوات مدرسية',
+        stepId: 1,
+        objectiveId: 'OBJ_PART_TOOLS_S1',
+        objectiveTitle:
+          'تمييز وتحديد بطاقة الكتاب من بين الأدوات المدرسية',
+        originalPrompt:
+          'انْظُرُوا إِلَى البِطَاقَاتْ، مَنْ يَخْتَارُ لَنَا صُورَةَ الكِتَابْ؟',
+        languageLevel: 2,
+        communicationMode: 'بصري / بطاقات',
+        linguisticStrategy: 'binary_choice_phrasing',
+        approvedCardsList: ['كتاب', 'محفظة'],
+        targetCardLabel: 'كتاب',
+        previousPrompts: [],
+      });
+
+      assertCondition(status === 200, `Expected HTTP 200, got ${status}`);
+      assertCondition(
+        data.source === 'gemini_generated_rule_checked' &&
+          data.simplifiedPrompt ===
+            'انْظُرْ بِهُدُوءٍ ثُمَّ اخْتَرِ الكِتَابَ أَوِ المِحْفَظَةْ.',
+        `Expected valid approved-card prompt to pass verification, got ${JSON.stringify(data)}`
+      );
+    });
+
+    // 21. رفض originalPrompt غير صالح قبل استدعاء Gemini
+    await test('21. رفض originalPrompt غير صالح (يخالف validateOutput) بـ HTTP 422 قبل استدعاء Gemini', async () => {
+      const mock = createMockGeminiClient(() => ({
+        text: '{"simplifiedPrompt": "لن يتم استدعاؤه"}',
+      }));
+      setGenAIClientFactoryForTesting(() => mock.client);
+
+      const { status, data } = await postJson(
+        '/api/gemini/simplify',
+        createValidV2Request({
+          originalPrompt: 'هَذَا تَدْرِيبٌ لِعِلَاجِ التَّوَحُّدْ.',
+        })
+      );
+
+      assertCondition(
+        status === 422 && data.error === 'INVALID_ORIGINAL_PROMPT',
+        `Expected HTTP 422 INVALID_ORIGINAL_PROMPT, got ${status} (${String(data.error)})`
+      );
+      assertCondition(
+        mock.stats.callCount === 0,
+        'Gemini must NOT be invoked when originalPrompt fails validateOutput'
+      );
+    });
+
+    // 22. التأكد من أن fallback_safe لا يعيد مطلقاً نصاً فشل validateOutput
+    await test('22. التأكد من أن fallback_safe لا يعيد مطلقاً نصاً فشل validateOutput حتى عند استدعاء selectStrategyAlignedFallbackPrompt مباشرة', async () => {
+      // Simulate direct fallback selection where originalPrompt fails validateOutput AND fallback dictionary does not match variation cards
+      const invalidOriginalReq: ConstrainedSimplifyRequest = {
+        activityId: 'turn_taking',
+        variation: 'الألوان',
+        stepId: 1,
+        objectiveId: 'OBJ_TURN_COLORS_S1',
+        objectiveTitle: 'ممارسة الدور الحالي باختيار أو تسمية لون',
+        originalPrompt: 'تَدْرِيبٌ لِعِلَاجِ التَّوَحُّدِ بِالْكَامِلِ.', // fails validateOutput
+        languageLevel: 1,
+        communicationMode: 'بصري / بطاقات',
+        linguisticStrategy: 'binary_choice_phrasing', // dict has 'تختار الكتاب أم القلم؟' which mentions foreign cards كتاب/قلم
+        approvedCardsList: ['أزرق', 'أخضر'],
+        targetCardLabel: 'أخضر',
+        previousPrompts: [],
+      };
+
+      const fallbackRes = selectStrategyAlignedFallbackPrompt(invalidOriginalReq);
+      const check = validateOutput(fallbackRes.simplifiedPrompt);
+
+      assertCondition(
+        fallbackRes.source === 'fallback_safe',
+        `Expected source='fallback_safe', got ${fallbackRes.source}`
+      );
+      assertCondition(
+        check.valid === true,
+        `fallback_safe MUST NEVER return text failing validateOutput. Returned: ${fallbackRes.simplifiedPrompt}`
+      );
+      assertCondition(
+        !fallbackRes.simplifiedPrompt.includes('توحد') &&
+          !fallbackRes.simplifiedPrompt.includes('علاج') &&
+          !fallbackRes.simplifiedPrompt.includes('كتاب') &&
+          !fallbackRes.simplifiedPrompt.includes('قلم'),
+        `fallback_safe must not contain forbidden words or mismatched dictionary cards: ${fallbackRes.simplifiedPrompt}`
+      );
+    });
+
+    // 23. رفض binary_choice_phrasing عند وجود بطاقة واحدة فقط
+    await test('23. رفض binary_choice_phrasing (HTTP 422 INSUFFICIENT_CARDS_FOR_BINARY_CHOICE) عند وجود بطاقة واحدة فقط أو تكرار نفس البطاقة', async () => {
+      const mock = createMockGeminiClient(() => ({
+        text: '{"simplifiedPrompt": "لن يتم استدعاؤه"}',
+      }));
+      setGenAIClientFactoryForTesting(() => mock.client);
+
+      const singleCardRes = await postJson(
+        '/api/gemini/simplify',
+        createValidV2Request({
+          linguisticStrategy: 'binary_choice_phrasing',
+          approvedCardsList: ['السلام عليكم'],
+          targetCardLabel: 'السلام عليكم',
+        })
+      );
+
+      assertCondition(
+        singleCardRes.status === 422 &&
+          singleCardRes.data.error === 'INSUFFICIENT_CARDS_FOR_BINARY_CHOICE',
+        `Expected HTTP 422 INSUFFICIENT_CARDS_FOR_BINARY_CHOICE for 1 card, got ${singleCardRes.status}`
+      );
+
+      // Duplicate card with/without Tashkeel counts as only 1 distinct card
+      const duplicateCardRes = await postJson(
+        '/api/gemini/simplify',
+        createValidV2Request({
+          linguisticStrategy: 'binary_choice_phrasing',
+          approvedCardsList: ['السَّلَامُ عَلَيْكُمْ', 'السلام عليكم'],
+          targetCardLabel: 'السلام عليكم',
+        })
+      );
+
+      assertCondition(
+        duplicateCardRes.status === 422 &&
+          duplicateCardRes.data.error ===
+            'INSUFFICIENT_CARDS_FOR_BINARY_CHOICE',
+        `Expected HTTP 422 INSUFFICIENT_CARDS_FOR_BINARY_CHOICE for duplicate normalized cards, got ${duplicateCardRes.status}`
+      );
+      assertCondition(
+        mock.stats.callCount === 0,
+        'Gemini must NOT be invoked when binary_choice_phrasing lacks 2 distinct cards'
+      );
+    });
+
+    // 24. قبول binary_choice_phrasing عند وجود بطاقتين مختلفتين ومعتمدتين
+    await test('24. قبول binary_choice_phrasing عند وجود بطاقتين مختلفتين ومعتمدتين في الخطوة الرسمية', async () => {
+      const mock = createMockGeminiClient(() => ({
+        text: JSON.stringify({
+          simplifiedPrompt: 'هَلْ نَخْتَارُ الأَرْنَبَ أَمِ الجَزَرْ؟',
+          linguisticChangeNote:
+            'تخيير ثنائي بين بطاقتي الأرنب والجزر المعتمدتين في الخطوة.',
+        }),
+      }));
+      setGenAIClientFactoryForTesting(() => mock.client);
+
+      const { status, data } = await postJson('/api/gemini/simplify', {
+        activityId: 'classroom_participation',
+        variation: 'حيوانات مألوفة',
+        stepId: 2,
+        objectiveId: 'OBJ_PART_ANIMALS_S2',
+        objectiveTitle:
+          'التعاون الثنائي مع زميل في ترتيب بطاقتي الأرنب والجزر',
+        originalPrompt:
+          'الآنَ لَدَيْنَا عَمَلٌ مُشْتَرَكْ، مَنْ يُسَاعِدُ صَدِيقَهُ فِي تَرْتِيبِ البِطَاقَتَيْنْ؟',
+        languageLevel: 2,
+        communicationMode: 'بصري / بطاقات',
+        linguisticStrategy: 'binary_choice_phrasing',
+        approvedCardsList: ['الأرنب', 'الجزر'],
+        targetCardLabel: 'الأرنب',
+        previousPrompts: [],
+      });
+
+      assertCondition(status === 200, `Expected HTTP 200, got ${status}`);
+      assertCondition(
+        data.source === 'gemini_generated_rule_checked' &&
+          data.simplifiedPrompt === 'هَلْ نَخْتَارُ الأَرْنَبَ أَمِ الجَزَرْ؟',
+        `Expected valid binary choice response, got ${JSON.stringify(data)}`
+      );
+      assertCondition(
+        mock.stats.callCount === 1,
+        'Gemini must be called once when 2 distinct official cards are provided'
       );
     });
   } finally {

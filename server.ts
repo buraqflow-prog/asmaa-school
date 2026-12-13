@@ -4,6 +4,7 @@ import path from 'path';
 import dotenv from 'dotenv';
 import { GoogleGenAI } from '@google/genai';
 import {
+  ACTIVITIES_CURRICULUM,
   CLASSROOM_PARTICIPATION_ANIMALS_STEP1_FALLBACKS,
   CLASSROOM_PARTICIPATION_COLORS_STEP1_FALLBACKS,
   FALLBACK_PROMPTS,
@@ -12,7 +13,14 @@ import {
   stripArabicDiacritics,
   validateOutput,
 } from './src/data/curriculum';
-import { ActivityId, LanguageLevel, LinguisticStrategyId } from './src/types';
+import {
+  ActivityDefinition,
+  ActivityId,
+  LanguageLevel,
+  LinguisticStrategyId,
+  StepDefinition,
+  VariationContent,
+} from './src/types';
 
 dotenv.config();
 
@@ -271,7 +279,133 @@ export function normalizeArabicCardLabel(text: string): string {
 }
 
 /**
- * Validates the v2.2 Constrained Formulation request contract before any Gemini call.
+ * Deeper normalization used ONLY for matching Arabic words/cards inside generated text
+ * (normalizes Alef variants أ/إ/آ -> ا and strips Tashkeel/punctuation).
+ */
+export function normalizeArabicForCardMatching(text: string): string {
+  return normalizeArabicCardLabel(text).replace(/[أإآ]/g, 'ا');
+}
+
+const FEMININE_COLOR_TO_MASCULINE_STEM: Record<string, string> = {
+  خضراء: 'اخضر',
+  زرقاء: 'ازرق',
+  صفراء: 'اصفر',
+  برتقالية: 'برتقالي',
+};
+
+/**
+ * Extracts normalized word stems (handling definite article ال / لل and single-letter prefixes و ب ل ك ف)
+ * so both "القلم" and "قلم" map cleanly to "قلم".
+ */
+function extractArabicTokenForms(token: string): string[] {
+  const norm = normalizeArabicForCardMatching(token);
+  if (!norm) return [];
+  const forms = new Set<string>([norm]);
+
+  if (FEMININE_COLOR_TO_MASCULINE_STEM[norm]) {
+    forms.add(FEMININE_COLOR_TO_MASCULINE_STEM[norm]);
+  }
+
+  const stripDefinite = (w: string) => {
+    if ((w.startsWith('ال') || w.startsWith('لل')) && w.length > 4) {
+      const stripped = w.slice(2);
+      forms.add(stripped);
+      if (FEMININE_COLOR_TO_MASCULINE_STEM[stripped]) {
+        forms.add(FEMININE_COLOR_TO_MASCULINE_STEM[stripped]);
+      }
+    }
+  };
+
+  stripDefinite(norm);
+
+  if (/^[وبلكف]/.test(norm) && norm.length >= 4) {
+    const withoutPrefix = norm.slice(1);
+    forms.add(withoutPrefix);
+    if (FEMININE_COLOR_TO_MASCULINE_STEM[withoutPrefix]) {
+      forms.add(FEMININE_COLOR_TO_MASCULINE_STEM[withoutPrefix]);
+    }
+    stripDefinite(withoutPrefix);
+  }
+
+  return Array.from(forms);
+}
+
+interface OfficialCurriculumCardEntry {
+  rawLabel: string;
+  normalizedLabel: string;
+  matchingLabel: string;
+  isSingleWord: boolean;
+  singleWordStem: string | null;
+}
+
+/**
+ * Collects all official cards from `ACTIVITIES_CURRICULUM` once at module load
+ * for deterministic validation of request cards and Gemini outputs.
+ */
+export const OFFICIAL_CURRICULUM_CARDS: readonly OfficialCurriculumCardEntry[] = (() => {
+  const seen = new Map<string, OfficialCurriculumCardEntry>();
+  for (const activity of ACTIVITIES_CURRICULUM) {
+    for (const variation of activity.variations) {
+      for (const step of variation.steps) {
+        for (const card of step.cards) {
+          const normalizedLabel = normalizeArabicCardLabel(card.label);
+          const matchingLabel = normalizeArabicForCardMatching(card.label);
+          if (!matchingLabel || seen.has(matchingLabel)) continue;
+          const words = matchingLabel.split(' ').filter(Boolean);
+          const isSingleWord = words.length === 1;
+          let singleWordStem: string | null = null;
+          if (isSingleWord) {
+            const w = words[0];
+            singleWordStem =
+              w.startsWith('ال') && w.length > 4 ? w.slice(2) : w;
+          }
+          seen.set(matchingLabel, {
+            rawLabel: card.label,
+            normalizedLabel,
+            matchingLabel,
+            isSingleWord,
+            singleWordStem,
+          });
+        }
+      }
+    }
+  }
+  return Array.from(seen.values());
+})();
+
+/**
+ * Strict curriculum lookup with NO fallback to `activity.variations[0]`.
+ */
+export function findExactCurriculumStep(
+  activityId: ActivityId,
+  variationId: string,
+  stepId: number
+): {
+  activity?: ActivityDefinition;
+  variation?: VariationContent;
+  step?: StepDefinition;
+  missing: 'none' | 'activity' | 'variation' | 'step';
+} {
+  const activity = ACTIVITIES_CURRICULUM.find((a) => a.id === activityId);
+  if (!activity) {
+    return { missing: 'activity' };
+  }
+  const variation = activity.variations.find(
+    (v) => v.variationId === variationId
+  );
+  if (!variation) {
+    return { activity, missing: 'variation' };
+  }
+  const step = variation.steps.find((s) => s.step_id === stepId);
+  if (!step) {
+    return { activity, variation, missing: 'step' };
+  }
+  return { activity, variation, step, missing: 'none' };
+}
+
+/**
+ * Validates the v2.2 Constrained Formulation request contract before any Gemini call,
+ * including strict verification against `ACTIVITIES_CURRICULUM`.
  * Returns HTTP 400 or 422 with a clear Arabic error message if invalid.
  */
 export function validateConstrainedSimplifyRequest(
@@ -311,6 +445,39 @@ export function validateConstrainedSimplifyRequest(
     };
   }
 
+  // Strict curriculum lookup (NO fallback to variations[0])
+  const curriculumMatch = findExactCurriculumStep(
+    activityId as ActivityId,
+    variation,
+    stepId
+  );
+  if (curriculumMatch.missing === 'activity') {
+    return {
+      valid: false,
+      statusCode: 422,
+      errorCode: 'INVALID_ACTIVITY_ID',
+      errorMessage: `النشاط (${activityId}) غير موجود في المنهاج الرسمي.`,
+    };
+  }
+  if (curriculumMatch.missing === 'variation') {
+    return {
+      valid: false,
+      statusCode: 422,
+      errorCode: 'UNKNOWN_VARIATION',
+      errorMessage: `النسخة/المسار (${variation}) غير موجود داخل النشاط (${activityId}) في المنهاج الرسمي.`,
+    };
+  }
+  if (curriculumMatch.missing === 'step' || !curriculumMatch.step) {
+    return {
+      valid: false,
+      statusCode: 422,
+      errorCode: 'UNKNOWN_STEP_FOR_VARIATION',
+      errorMessage: `الخطوة (${stepId}) غير موجودة داخل المسار (${variation}) للنشاط (${activityId}).`,
+    };
+  }
+
+  const officialStep = curriculumMatch.step;
+
   const objectiveId =
     typeof rawBody.objectiveId === 'string' ? rawBody.objectiveId.trim() : '';
   const objectiveTitle =
@@ -325,6 +492,27 @@ export function validateConstrainedSimplifyRequest(
     };
   }
 
+  if (objectiveId !== officialStep.objective.objective_id) {
+    return {
+      valid: false,
+      statusCode: 422,
+      errorCode: 'OBJECTIVE_ID_MISMATCH',
+      errorMessage: `معرف الهدف (${objectiveId}) لا يطابق الهدف الرسمي للخطوة (${officialStep.objective.objective_id}).`,
+    };
+  }
+
+  if (
+    normalizeArabicCardLabel(objectiveTitle) !==
+    normalizeArabicCardLabel(officialStep.objective.objective_title)
+  ) {
+    return {
+      valid: false,
+      statusCode: 422,
+      errorCode: 'OBJECTIVE_TITLE_MISMATCH',
+      errorMessage: `عنوان الهدف التعليمي المرسل لا يطابق الهدف الرسمي للخطوة (${officialStep.objective.objective_title}).`,
+    };
+  }
+
   const originalPrompt =
     typeof rawBody.originalPrompt === 'string' ? rawBody.originalPrompt.trim() : '';
   if (!originalPrompt) {
@@ -333,6 +521,16 @@ export function validateConstrainedSimplifyRequest(
       statusCode: 400,
       errorCode: 'MISSING_ORIGINAL_PROMPT',
       errorMessage: 'حقل originalPrompt مطلوب.',
+    };
+  }
+
+  const originalPromptValidation = validateOutput(originalPrompt);
+  if (!originalPromptValidation.valid) {
+    return {
+      valid: false,
+      statusCode: 422,
+      errorCode: 'INVALID_ORIGINAL_PROMPT',
+      errorMessage: `التعليمة الأصلية (originalPrompt) لم تجتز الفلتر التربوي: ${originalPromptValidation.rejectedReason || 'نص غير صالح.'}`,
     };
   }
 
@@ -396,7 +594,39 @@ export function validateConstrainedSimplifyRequest(
     c.trim()
   );
 
-  // Check targetCardLabel membership in approvedCardsList (ignoring diacritics)
+  // Verify every card in approvedCardsList exists in the official cards of this curriculum step
+  const officialStepCardSet = new Set(
+    officialStep.cards.map((c) => normalizeArabicCardLabel(c.label))
+  );
+  for (const card of approvedCardsList) {
+    const normalizedCard = normalizeArabicCardLabel(card);
+    if (!officialStepCardSet.has(normalizedCard)) {
+      return {
+        valid: false,
+        statusCode: 422,
+        errorCode: 'UNAPPROVED_CARD_NOT_IN_STEP',
+        errorMessage: `البطاقة (${card}) غير موجودة ضمن البطاقات الرسمية لهذه الخطوة في المنهاج.`,
+      };
+    }
+  }
+
+  // binary_choice_phrasing requires at least 2 distinct approved cards after normalization
+  if (linguisticStrategy === 'binary_choice_phrasing') {
+    const distinctNormalizedCards = new Set(
+      approvedCardsList.map((c) => normalizeArabicCardLabel(c))
+    );
+    if (distinctNormalizedCards.size < 2) {
+      return {
+        valid: false,
+        statusCode: 422,
+        errorCode: 'INSUFFICIENT_CARDS_FOR_BINARY_CHOICE',
+        errorMessage:
+          'استراتيجية التخيير الثنائي (binary_choice_phrasing) تتطلب وجود بطاقتين معتمدتين مختلفتين على الأقل في approvedCardsList.',
+      };
+    }
+  }
+
+  // Check targetCardLabel membership in both approvedCardsList and official step cards (ignoring diacritics)
   let targetCardLabel: string | undefined = undefined;
   if (
     rawBody.targetCardLabel !== undefined &&
@@ -408,12 +638,15 @@ export function validateConstrainedSimplifyRequest(
     const normalizedApproved = approvedCardsList.map((c) =>
       normalizeArabicCardLabel(c)
     );
-    if (!normalizedApproved.includes(normalizedTarget)) {
+    if (
+      !normalizedApproved.includes(normalizedTarget) ||
+      !officialStepCardSet.has(normalizedTarget)
+    ) {
       return {
         valid: false,
         statusCode: 422,
         errorCode: 'TARGET_CARD_NOT_IN_APPROVED_LIST',
-        errorMessage: `البطاقة المستهدفة (${targetCardLabel}) غير موجودة في قائمة البطاقات المعتمدة (approvedCardsList).`,
+        errorMessage: `البطاقة المستهدفة (${targetCardLabel}) غير موجودة في قائمة البطاقات المعتمدة (approvedCardsList) أو بطاقات الخطوة الرسمية.`,
       };
     }
   }
@@ -456,7 +689,7 @@ export function validateConstrainedSimplifyRequest(
       stepId,
       objectiveId,
       objectiveTitle,
-      originalPrompt,
+      originalPrompt: originalPromptValidation.cleanedText,
       languageLevel: languageLevel as LanguageLevel,
       communicationMode:
         communicationMode as ConstrainedSimplifyRequest['communicationMode'],
@@ -470,11 +703,41 @@ export function validateConstrainedSimplifyRequest(
 }
 
 /**
+ * Checks whether an official curriculum card entry is permitted by the current step's `approvedCardsList`.
+ */
+function isOfficialCardAllowedByApprovedList(
+  entry: OfficialCurriculumCardEntry,
+  approvedCardsList: string[]
+): boolean {
+  const approvedMatching = approvedCardsList.map((c) =>
+    normalizeArabicForCardMatching(c)
+  );
+  const approvedTokenForms = new Set<string>();
+  for (const cardText of approvedMatching) {
+    if (cardText === entry.matchingLabel || cardText.includes(entry.matchingLabel)) {
+      return true;
+    }
+    for (const token of cardText.split(' ').filter(Boolean)) {
+      for (const form of extractArabicTokenForms(token)) {
+        approvedTokenForms.add(form);
+      }
+    }
+  }
+
+  if (entry.isSingleWord && entry.singleWordStem) {
+    return approvedTokenForms.has(entry.singleWordStem);
+  }
+
+  return false;
+}
+
+/**
  * Checks whether a candidate simplified prompt satisfies post-generation rules:
  * 1. Passes `validateOutput` (<= 2 sentences, <= 15 words, no forbidden words).
  * 2. Not a duplicate of `originalPrompt` or `previousPrompts` after stripping Tashkeel.
  * 3. Does not demand verbal speech from a `'بصري / بطاقات'` child.
- * 4. Does not introduce unapproved foreign objects/cards outside `approvedCardsList`.
+ * 4. Does not reference any official curriculum card outside `approvedCardsList`,
+ *    nor any foreign object in `UNAPPROVED_OBJECT_GUARD_LIST` (complementary guard).
  */
 export function verifyConstrainedCandidateOutput(params: {
   candidateText: string;
@@ -524,8 +787,48 @@ export function verifyConstrainedCandidateOutput(params: {
     }
   }
 
-  // Rule: Do not introduce unapproved objects/cards that are not in approvedCardsList or originalPrompt
-  const approvedCorpusNormalized = normalizeArabicCardLabel(
+  // Rule: Verify against known official curriculum cards (reject if prompt mentions an official card not in approvedCardsList)
+  const matchingCandidate = normalizeArabicForCardMatching(
+    baseValidation.cleanedText
+  );
+  const paddedCandidate = ` ${matchingCandidate} `;
+  const candidateTokens = matchingCandidate.split(' ').filter(Boolean);
+  const candidateTokenForms = new Set<string>();
+  for (const tok of candidateTokens) {
+    for (const form of extractArabicTokenForms(tok)) {
+      candidateTokenForms.add(form);
+    }
+  }
+
+  for (const officialCard of OFFICIAL_CURRICULUM_CARDS) {
+    let mentionedInCandidate = false;
+
+    if (officialCard.isSingleWord && officialCard.singleWordStem) {
+      mentionedInCandidate = candidateTokenForms.has(officialCard.singleWordStem);
+    } else {
+      mentionedInCandidate =
+        paddedCandidate.includes(` ${officialCard.matchingLabel} `) ||
+        paddedCandidate.includes(` و${officialCard.matchingLabel} `) ||
+        paddedCandidate.includes(` ب${officialCard.matchingLabel} `);
+    }
+
+    if (
+      mentionedInCandidate &&
+      !isOfficialCardAllowedByApprovedList(
+        officialCard,
+        params.req.approvedCardsList
+      )
+    ) {
+      return {
+        valid: false,
+        cleanedText: baseValidation.cleanedText,
+        rejectedReason: `النص يذكر بطاقة رسمية غير معتمدة في هذه الخطوة: (${officialCard.rawLabel}).`,
+      };
+    }
+  }
+
+  // Complementary guard: UNAPPROVED_OBJECT_GUARD_LIST for common out-of-curriculum objects
+  const approvedCorpusNormalized = normalizeArabicForCardMatching(
     [
       params.req.originalPrompt,
       params.req.objectiveTitle,
@@ -534,9 +837,10 @@ export function verifyConstrainedCandidateOutput(params: {
   );
 
   for (const unapprovedWord of UNAPPROVED_OBJECT_GUARD_LIST) {
+    const unapprovedMatch = normalizeArabicForCardMatching(unapprovedWord);
     if (
-      normalizedCandidate.includes(unapprovedWord) &&
-      !approvedCorpusNormalized.includes(unapprovedWord)
+      candidateTokenForms.has(unapprovedMatch) &&
+      !approvedCorpusNormalized.includes(unapprovedMatch)
     ) {
       return {
         valid: false,
@@ -554,8 +858,9 @@ export function verifyConstrainedCandidateOutput(params: {
 
 /**
  * Selects a strategy-aligned fallback prompt from the curriculum fallback dictionary
- * ONLY if it matches the requested strategy, approved cards, and is not a duplicate.
- * Otherwise falls back safely to the approved `originalPrompt` with `source: 'fallback_safe'`.
+ * ONLY if it passes all verification checks (`verifyConstrainedCandidateOutput` + `validateOutput`).
+ * Otherwise falls back safely to `originalPrompt` ONLY IF `validateOutput(originalPrompt).valid` is true,
+ * and NEVER returns an unvalidated text under `source: 'fallback_safe'`.
  */
 export function selectStrategyAlignedFallbackPrompt(
   req: ConstrainedSimplifyRequest
@@ -598,16 +903,31 @@ export function selectStrategyAlignedFallbackPrompt(
     }
   }
 
-  // If dictionary entry doesn't match or is already used, return the approved originalPrompt safely
+  // Only return originalPrompt if it passes validateOutput
   const validatedOriginal = validateOutput(req.originalPrompt);
-  const safeOriginalText = validatedOriginal.valid
-    ? validatedOriginal.cleanedText
-    : req.originalPrompt;
+  if (validatedOriginal.valid) {
+    return {
+      simplifiedPrompt: validatedOriginal.cleanedText,
+      linguisticChangeNote:
+        'تم الاحتفاظ بالتعليمة الأصلية المعتمدة (مسار الأمان الاحتياطي).',
+      source: 'fallback_safe',
+    };
+  }
+
+  // Last-resort strictly validated safe fallback (never returns unvalidated text)
+  const firstApproved = req.targetCardLabel || req.approvedCardsList[0] || '';
+  const cardBoundPrompt = firstApproved
+    ? `اِخْتَرْ بِطَاقَةَ ${firstApproved}.`
+    : 'انْظُرْ إِلَى البِطَاقَةْ.';
+  const cardBoundValidation = validateOutput(cardBoundPrompt);
+  const guaranteedSafeText = cardBoundValidation.valid
+    ? cardBoundValidation.cleanedText
+    : 'انْظُرْ إِلَى البِطَاقَةْ.';
 
   return {
-    simplifiedPrompt: safeOriginalText,
+    simplifiedPrompt: guaranteedSafeText,
     linguisticChangeNote:
-      'تم الاحتفاظ بالتعليمة الأصلية المعتمدة (مسار الأمان الاحتياطي).',
+      'تم تفعيل الصياغة الآمنة المختصرة بعد التحقق التربوي.',
     source: 'fallback_safe',
   };
 }
