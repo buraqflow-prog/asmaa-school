@@ -154,6 +154,86 @@ function buildEvidenceRecordFromChoices(
   return record;
 }
 
+export interface ResponseLogSubmissionOutcome {
+  saved: boolean;
+  validation: AttemptValidationResult | null;
+  errorMessage: string | null;
+}
+
+/**
+ * Executes teacher log submission with strict error handling:
+ * - Always clears saving state in `finally`
+ * - Never calls `onClose` when `!result.saved` or when an exception is thrown
+ * - Surfaces a clear Arabic error message on failure
+ */
+export async function executeTeacherLogSubmission(params: {
+  payload: TeacherLogSubmissionPayload;
+  onSaveLog: (
+    data: TeacherLogSubmissionPayload
+  ) => Promise<AdaptiveSubmissionResult>;
+  onClose: () => void;
+  setSaving: (saving: boolean) => void;
+  setServerValidation: (validation: AttemptValidationResult | null) => void;
+  setSubmissionError: (error: string | null) => void;
+}): Promise<ResponseLogSubmissionOutcome> {
+  const {
+    payload,
+    onSaveLog,
+    onClose,
+    setSaving,
+    setServerValidation,
+    setSubmissionError,
+  } = params;
+
+  setSubmissionError(null);
+  setServerValidation(null);
+  setSaving(true);
+
+  try {
+    const result = await onSaveLog(payload);
+    if (!result || !result.saved) {
+      const validation = result?.validation ?? null;
+      const hasBlockingErrors =
+        Boolean(validation && validation.blockingErrors.length > 0);
+      const errorMessage =
+        result?.errorMessage?.trim() ||
+        (!hasBlockingErrors
+          ? 'تعذر حفظ المحاولة. يرجى مراجعة البيانات والمحاولة مرة أخرى.'
+          : null);
+
+      setServerValidation(validation);
+      setSubmissionError(errorMessage);
+      return {
+        saved: false,
+        validation,
+        errorMessage,
+      };
+    }
+
+    setServerValidation(null);
+    setSubmissionError(null);
+    onClose();
+    return {
+      saved: true,
+      validation: result.validation,
+      errorMessage: null,
+    };
+  } catch (err) {
+    const details = err instanceof Error && err.message.trim() ? err.message.trim() : '';
+    const errorMessage = details
+      ? `تعذر حفظ المحاولة بسبب خطأ أثناء الإرسال: ${details}`
+      : 'تعذر حفظ المحاولة بسبب خطأ غير متوقع أثناء الإرسال. يرجى المحاولة مرة أخرى.';
+    setSubmissionError(errorMessage);
+    return {
+      saved: false,
+      validation: null,
+      errorMessage,
+    };
+  } finally {
+    setSaving(false);
+  }
+}
+
 export const ResponseLogModal: React.FC<ResponseLogModalProps> = ({
   isOpen,
   onClose,
@@ -209,6 +289,12 @@ export const ResponseLogModal: React.FC<ResponseLogModalProps> = ({
   const [saving, setSaving] = useState(false);
   const [completenessErrors, setCompletenessErrors] = useState<string[]>([]);
   const [serverValidation, setServerValidation] = useState<AttemptValidationResult | null>(null);
+  const [submissionError, setSubmissionError] = useState<string | null>(null);
+
+  const clearServerFeedback = () => {
+    setServerValidation(null);
+    setSubmissionError(null);
+  };
 
   // Reset form cleanly whenever modal opens or step/objective changes
   useEffect(() => {
@@ -238,6 +324,7 @@ export const ResponseLogModal: React.FC<ResponseLogModalProps> = ({
 
       setCompletenessErrors([]);
       setServerValidation(null);
+      setSubmissionError(null);
     }
   }, [
     isOpen,
@@ -358,7 +445,7 @@ export const ResponseLogModal: React.FC<ResponseLogModalProps> = ({
 
   // ===== HANDLERS FOR 6 DIMENSIONS =====
   const toggleActiveChannel = (channel: ActiveCommunicationChannel) => {
-    setServerValidation(null);
+    clearServerFeedback();
     setChannelsConfirmed(true);
     setCommunicationChannels((prev) => {
       const exists = prev.includes(channel);
@@ -376,20 +463,20 @@ export const ResponseLogModal: React.FC<ResponseLogModalProps> = ({
   };
 
   const selectNoActiveChannel = () => {
-    setServerValidation(null);
+    clearServerFeedback();
     setChannelsConfirmed(true);
     setCommunicationChannels([]);
     setPrimaryCommunicationChannel('بدون قناة تواصل نشطة');
   };
 
   const selectNoSupport = () => {
-    setServerValidation(null);
+    clearServerFeedback();
     setSupportTypes(['بدون دعم إضافي']);
     setPrimarySupportType('بدون دعم إضافي');
   };
 
   const toggleActiveSupport = (support: ActiveSupportType) => {
-    setServerValidation(null);
+    clearServerFeedback();
     setSupportTypes((prev) => {
       const withoutNone = prev.filter((s) => s !== 'بدون دعم إضافي');
       const exists = withoutNone.includes(support);
@@ -407,7 +494,7 @@ export const ResponseLogModal: React.FC<ResponseLogModalProps> = ({
   };
 
   const toggleChildRequest = (req: ChildRequestType) => {
-    setServerValidation(null);
+    clearServerFeedback();
     setNoDirectChildRequest(false);
     setChildRequests((prev) =>
       prev.includes(req) ? prev.filter((r) => r !== req) : [...prev, req]
@@ -415,13 +502,13 @@ export const ResponseLogModal: React.FC<ResponseLogModalProps> = ({
   };
 
   const selectNoDirectRequest = () => {
-    setServerValidation(null);
+    clearServerFeedback();
     setChildRequests([]);
     setNoDirectChildRequest(true);
   };
 
   const toggleSensoryContext = (ctx: SensoryContextType) => {
-    setServerValidation(null);
+    clearServerFeedback();
     if (ctx === 'بيئة هادئة ومناسبة') {
       setSensoryContext((prev) =>
         prev.includes('بيئة هادئة ومناسبة') ? [] : ['بيئة هادئة ومناسبة']
@@ -438,7 +525,7 @@ export const ResponseLogModal: React.FC<ResponseLogModalProps> = ({
   };
 
   const setEvidenceChoice = (key: ObjectiveEvidenceKey, val: boolean | null) => {
-    setServerValidation(null);
+    clearServerFeedback();
     setEvidenceChoices((prev) => ({
       ...prev,
       [key]: val,
@@ -479,9 +566,8 @@ export const ResponseLogModal: React.FC<ResponseLogModalProps> = ({
     }
 
     setCompletenessErrors([]);
-    setSaving(true);
-    try {
-      const result = await onSaveLog({
+    await executeTeacherLogSubmission({
+      payload: {
         response_type: responseType,
         initiation_type: initiationType,
         support_level: supportLevel,
@@ -489,17 +575,13 @@ export const ResponseLogModal: React.FC<ResponseLogModalProps> = ({
         peer_cooperation: peerCooperation,
         note_text: noteText,
         attemptInput: previewAttemptInput,
-      });
-
-      if (!result.saved) {
-        setServerValidation(result.validation);
-        return;
-      }
-
-      onClose();
-    } finally {
-      setSaving(false);
-    }
+      },
+      onSaveLog,
+      onClose,
+      setSaving,
+      setServerValidation,
+      setSubmissionError,
+    });
   };
 
   const activeValidationToDisplay =
@@ -566,7 +648,7 @@ export const ResponseLogModal: React.FC<ResponseLogModalProps> = ({
                     type="button"
                     onClick={() => {
                       setObservedBehavior(opt.value);
-                      setServerValidation(null);
+                      clearServerFeedback();
                     }}
                     className={`p-3 rounded-xl border-2 text-right calm-transition ${
                       active
@@ -630,7 +712,7 @@ export const ResponseLogModal: React.FC<ResponseLogModalProps> = ({
                       type="button"
                       onClick={() => {
                         setPrimaryCommunicationChannel(ch);
-                        setServerValidation(null);
+                        clearServerFeedback();
                       }}
                       className={`py-1.5 px-3 rounded-lg text-xs font-bold border calm-transition ${
                         primaryCommunicationChannel === ch
@@ -660,7 +742,7 @@ export const ResponseLogModal: React.FC<ResponseLogModalProps> = ({
                     type="button"
                     onClick={() => {
                       setResponseIndependence(opt.value);
-                      setServerValidation(null);
+                      clearServerFeedback();
                     }}
                     className={`p-3 rounded-xl border-2 text-right calm-transition ${
                       active
@@ -730,7 +812,7 @@ export const ResponseLogModal: React.FC<ResponseLogModalProps> = ({
                       type="button"
                       onClick={() => {
                         setPrimarySupportType(sup);
-                        setServerValidation(null);
+                        clearServerFeedback();
                       }}
                       className={`py-1.5 px-3 rounded-lg text-xs font-bold border calm-transition ${
                         primarySupportType === sup
@@ -895,7 +977,7 @@ export const ResponseLogModal: React.FC<ResponseLogModalProps> = ({
                   checked={teacherOverrodeAchievement}
                   onChange={(e) => {
                     setTeacherOverrodeAchievement(e.target.checked);
-                    setServerValidation(null);
+                    clearServerFeedback();
                   }}
                   className="w-4 h-4 accent-[#1D3557]"
                 />
@@ -1069,7 +1151,7 @@ export const ResponseLogModal: React.FC<ResponseLogModalProps> = ({
               value={noteText}
               onChange={(e) => {
                 setNoteText(e.target.value);
-                setServerValidation(null);
+                clearServerFeedback();
               }}
               placeholder="اكتب ملاحظتك الواقعية حول استجابة الطفل..."
               className="w-full rounded-xl border border-slate-300 bg-[#F7F9F9] px-3.5 py-2.5 text-sm text-[#1D3557] focus:outline-none focus:border-[#1D3557]"
@@ -1091,6 +1173,20 @@ export const ResponseLogModal: React.FC<ResponseLogModalProps> = ({
                   <li key={idx}>{err}</li>
                 ))}
               </ul>
+            </div>
+          )}
+
+          {/* Submission / Integrity Error */}
+          {submissionError && (
+            <div
+              role="alert"
+              className="bg-red-50 border-2 border-red-400 rounded-xl p-3.5 space-y-1 text-xs text-red-950"
+            >
+              <div className="font-bold flex items-center gap-1.5">
+                <ShieldAlert className="w-4 h-4 text-red-700" />
+                <span>تعذر حفظ المحاولة:</span>
+              </div>
+              <p className="font-medium leading-relaxed">{submissionError}</p>
             </div>
           )}
 

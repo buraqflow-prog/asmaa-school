@@ -29,9 +29,11 @@ import {
 } from './services/adaptiveEngine';
 import {
   AdaptiveSubmissionResult,
+  MISSING_CHILD_ERROR_MESSAGE,
   PendingRecommendationPreview,
   TeacherLogSubmissionPayload,
   createUniqueRecordId,
+  hasValidChildId,
   processTeacherAttemptSubmission,
 } from './services/adaptiveSessionController';
 import { AsmaeAvatar } from './components/AsmaeAvatar';
@@ -467,10 +469,20 @@ export default function App() {
     }
   };
 
+  // Guard helper before opening ResponseLogModal from any screen
+  const openLogModalWithChildGuard = (defaultResponse: ResponseType) => {
+    if (!hasValidChildId(currentChild)) {
+      setIsLogModalOpen(false);
+      setStatusToast(MISSING_CHILD_ERROR_MESSAGE);
+      return;
+    }
+    setModalDefaultResponse(defaultResponse);
+    setIsLogModalOpen(true);
+  };
+
   // Button 3: 📝 تسجيل كيف تفاعل الطفل
   const handleOpenLogModal = () => {
-    setModalDefaultResponse(selectedCardId ? 'اختيار صورة' : 'كلام');
-    setIsLogModalOpen(true);
+    openLogModalWithChildGuard(selectedCardId ? 'اختيار صورة' : 'كلام');
   };
 
   // Button 4: ➡️ الانتقال للخطوة التالية / الطفل التالي
@@ -548,6 +560,21 @@ export default function App() {
   const handleSaveTeacherLog = async (
     payload: TeacherLogSubmissionPayload
   ): Promise<AdaptiveSubmissionResult> => {
+    if (!hasValidChildId(currentChild)) {
+      setStatusToast(MISSING_CHILD_ERROR_MESSAGE);
+      return {
+        saved: false,
+        errorMessage: MISSING_CHILD_ERROR_MESSAGE,
+        validation: {
+          valid: false,
+          blockingErrors: [],
+          warnings: [],
+          requiresTeacherOverrideNote: false,
+        },
+        recommendation: null,
+      };
+    }
+
     const selectedCardObj = currentStep.cards.find((c) => c.id === selectedCardId);
     const result = await processTeacherAttemptSubmission(payload, {
       sessionId: currentSessionId,
@@ -563,7 +590,10 @@ export default function App() {
       selectedCardLabel: selectedCardObj?.label || null,
     });
 
-    if (!result.saved || !result.trace) {
+    if (!result.saved || !result.trace || !result.recommendation) {
+      if (result.errorMessage) {
+        setStatusToast(result.errorMessage);
+      }
       return result;
     }
 
@@ -576,9 +606,7 @@ export default function App() {
     const updatedEvents = await db.getSystemEvents();
     setSystemEvents(updatedEvents);
 
-    const childAliasDisplay = currentChild
-      ? `${currentChild.avatar_symbol} ${currentChild.alias}`
-      : 'طفل غير محدد';
+    const childAliasDisplay = result.trace.child_alias;
 
     setPendingRecommendation({
       recommendation: result.recommendation,
@@ -1029,7 +1057,14 @@ export default function App() {
               </div>
 
               {statusToast && (
-                <div className="text-xs font-bold text-emerald-900 bg-emerald-50 border border-emerald-200 px-3.5 py-2 rounded-xl">
+                <div
+                  role="alert"
+                  className={`text-xs font-bold px-3.5 py-2 rounded-xl border ${
+                    statusToast === MISSING_CHILD_ERROR_MESSAGE
+                      ? 'text-amber-950 bg-amber-50 border-amber-300'
+                      : 'text-emerald-900 bg-emerald-50 border-emerald-200'
+                  }`}
+                >
                   {statusToast}
                 </div>
               )}
@@ -1347,33 +1382,44 @@ export default function App() {
 
         {/* ==================== SCREEN 3: التقارير وملف Excel ==================== */}
         {activeScreen === 'reports' && (
-          <LogsAndExportView
-            observations={observations}
-            systemEvents={systemEvents}
-            turns={turns}
-            onUpdateObservation={async (id, updates) => {
-              const updated = await db.updateObservation(id, updates);
-              setObservations(updated);
-            }}
-            onDeleteObservation={async (id) => {
-              const updated = await db.deleteObservation(id);
-              setObservations(updated);
-            }}
-            onDeleteSystemEvent={async (id) => {
-              const updated = await db.deleteSystemEvent(id);
-              setSystemEvents(updated);
-            }}
-            onOpenNewObservationModal={() => {
-              setModalDefaultResponse('كلام');
-              setIsLogModalOpen(true);
-            }}
-          />
+          <>
+            {statusToast === MISSING_CHILD_ERROR_MESSAGE && (
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-4">
+                <div
+                  role="alert"
+                  className="text-sm font-bold text-amber-950 bg-amber-50 border-2 border-amber-300 px-4 py-3 rounded-xl"
+                >
+                  {statusToast}
+                </div>
+              </div>
+            )}
+            <LogsAndExportView
+              observations={observations}
+              systemEvents={systemEvents}
+              turns={turns}
+              onUpdateObservation={async (id, updates) => {
+                const updated = await db.updateObservation(id, updates);
+                setObservations(updated);
+              }}
+              onDeleteObservation={async (id) => {
+                const updated = await db.deleteObservation(id);
+                setObservations(updated);
+              }}
+              onDeleteSystemEvent={async (id) => {
+                const updated = await db.deleteSystemEvent(id);
+                setSystemEvents(updated);
+              }}
+              onOpenNewObservationModal={() => {
+                openLogModalWithChildGuard('كلام');
+              }}
+            />
+          </>
         )}
       </main>
 
       {/* ==================== MODAL: تسجيل كيف تفاعل الطفل ==================== */}
       <ResponseLogModal
-        isOpen={isLogModalOpen}
+        isOpen={isLogModalOpen && hasValidChildId(currentChild)}
         onClose={() => setIsLogModalOpen(false)}
         sessionId={currentSessionId}
         turnId={currentTurnId}

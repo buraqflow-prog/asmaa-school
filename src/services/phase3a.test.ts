@@ -7,10 +7,12 @@ import {
 } from '../types';
 import { DualSyncDatabase, StorageLike } from './database';
 import {
+  MISSING_CHILD_ERROR_MESSAGE,
   mergeDeduplicatedObjectiveHistory,
   processTeacherAttemptSubmission,
   TeacherLogSubmissionPayload,
 } from './adaptiveSessionController';
+import { executeTeacherLogSubmission } from '../components/ResponseLogModal';
 
 function assertCondition(condition: boolean, message: string): void {
   if (!condition) {
@@ -207,9 +209,10 @@ async function runTests() {
         assertCondition(res1.trace!.applied_ui_supports.length === 0, 'applied_ui_supports must remain []');
         assertCondition(res1.trace!.applied_linguistic_strategy === null, 'applied_linguistic_strategy must remain null');
         assertCondition(res1.trace!.next_turn_outcome === 'pending', 'next_turn_outcome must be pending');
+        assertCondition(res1.recommendation !== null, 'recommendation must be present for valid child');
         assertCondition(
-          res1.recommendation.consecutiveNoResponseCount === 2,
-          `Expected consecutiveNoResponseCount=2 (1 legacy no-response + current), got ${res1.recommendation.consecutiveNoResponseCount}`
+          res1.recommendation!.consecutiveNoResponseCount === 2,
+          `Expected consecutiveNoResponseCount=2 (1 legacy no-response + current), got ${res1.recommendation!.consecutiveNoResponseCount}`
         );
 
         // Now test second attempt on same objective -> parent_turn_id MUST point to TRN-A1 (the actual prior trace)
@@ -722,9 +725,10 @@ async function runTests() {
       );
 
       assertCondition(res.saved === true, 'R6 submission should save');
-      assertCondition(res.recommendation.primaryRuleId === 'R6_REPEAT_SPEECH', 'Expected R6_REPEAT_SPEECH');
-      assertCondition(res.recommendation.recommendedUiSupports.length > 0, 'Recommended UI supports should be populated for review');
-      assertCondition(res.recommendation.recommendedLinguisticStrategy === 'linguistic_modeling', 'Recommended linguistic strategy should be linguistic_modeling');
+      assertCondition(res.recommendation !== null, 'recommendation must be present for R6');
+      assertCondition(res.recommendation!.primaryRuleId === 'R6_REPEAT_SPEECH', 'Expected R6_REPEAT_SPEECH');
+      assertCondition(res.recommendation!.recommendedUiSupports.length > 0, 'Recommended UI supports should be populated for review');
+      assertCondition(res.recommendation!.recommendedLinguisticStrategy === 'linguistic_modeling', 'Recommended linguistic strategy should be linguistic_modeling');
       // Verify NOTHING was automatically applied in the persisted trace
       assertCondition(res.trace!.applied_ui_supports.length === 0, 'applied_ui_supports must stay empty in Phase 3-A');
       assertCondition(res.trace!.applied_linguistic_strategy === null, 'applied_linguistic_strategy must stay null in Phase 3-A');
@@ -776,11 +780,12 @@ async function runTests() {
       );
 
       assertCondition(res.saved === true, 'Break/refusal submission should save');
-      assertCondition(res.recommendation.primaryRuleId === 'R1_BREAK_OR_REFUSAL', 'Expected R1_BREAK_OR_REFUSAL');
-      assertCondition(res.recommendation.canInvokeGemini === false, 'canInvokeGemini must be false for R1');
-      assertCondition(res.recommendation.recommendedLinguisticStrategy === null, 'recommendedLinguisticStrategy must be null for R1');
+      assertCondition(res.recommendation !== null, 'recommendation must be present for R1');
+      assertCondition(res.recommendation!.primaryRuleId === 'R1_BREAK_OR_REFUSAL', 'Expected R1_BREAK_OR_REFUSAL');
+      assertCondition(res.recommendation!.canInvokeGemini === false, 'canInvokeGemini must be false for R1');
+      assertCondition(res.recommendation!.recommendedLinguisticStrategy === null, 'recommendedLinguisticStrategy must be null for R1');
       assertCondition(
-        res.recommendation.recommendedUiSupports.includes('calm_break_pause'),
+        res.recommendation!.recommendedUiSupports.includes('calm_break_pause'),
         'Expected calm_break_pause in recommendedUiSupports'
       );
       assertCondition(res.trace!.triggered_rule_id === 'R1_BREAK_OR_REFUSAL', 'Trace must record R1_BREAK_OR_REFUSAL');
@@ -849,6 +854,377 @@ async function runTests() {
       assertCondition(
         savedObs.note_text === 'بادر بمصافحة زميله وتبادل الدور بنجاح',
         'Obs note_text preserved'
+      );
+    });
+
+    // 13. Rejects processTeacherAttemptSubmission when child = null (or blank child_id)
+    await testCase('13. Rejects processTeacherAttemptSubmission when child is null or has blank child_id', async () => {
+      const db = createDb();
+      const validPayload: TeacherLogSubmissionPayload = {
+        response_type: 'كلام',
+        initiation_type: 'استجابة بعد التعليمة',
+        support_level: 'مستقل',
+        interaction_partner: 'أسماء',
+        peer_cooperation: null,
+        note_text: 'محاولة بدون ملف طفل محدد',
+        attemptInput: {
+          observed_behavior: 'تحقق الهدف',
+          communication_channels: ['كلام'],
+          primary_communication_channel: 'كلام',
+          response_independence: 'مستقل',
+          support_types: ['بدون دعم إضافي'],
+          primary_support_type: 'بدون دعم إضافي',
+          child_requests: [],
+          sensory_context: ['بيئة هادئة ومناسبة'],
+          evidence_record: {
+            greeting_response_provided: true,
+            appropriate_channel_used: true,
+          },
+          objective_achieved: true,
+          note_text: 'محاولة بدون ملف طفل محدد',
+          wait_elapsed_sec: 4,
+        },
+      };
+
+      const resNull = await processTeacherAttemptSubmission(
+        validPayload,
+        {
+          sessionId: 'SES-NULL',
+          turnId: 'TRN-NULL-1',
+          child: null,
+          activityId: 'greeting',
+          variation: 'تحية الصباح',
+          step: GREETING_STEP,
+          displayedPromptText: GREETING_STEP.defaultPrompt,
+          promptSource: 'static',
+          linguisticChangeNote: null,
+          waitElapsedSec: 4,
+        },
+        db
+      );
+
+      assertCondition(resNull.saved === false, 'child=null must be rejected');
+      assertCondition(resNull.validation.valid === false, 'validation.valid must be false for child=null');
+      assertCondition(resNull.recommendation === null, 'recommendation must be null when child is missing');
+      assertCondition(
+        resNull.errorMessage === MISSING_CHILD_ERROR_MESSAGE,
+        `Expected exact missing-child message, got: ${resNull.errorMessage}`
+      );
+      assertCondition(resNull.trace === undefined, 'trace must be undefined');
+      assertCondition(resNull.turn === undefined, 'turn must be undefined');
+      assertCondition(resNull.observation === undefined, 'observation must be undefined');
+
+      // Also verify blank whitespace child_id is rejected
+      const blankChild: ChildProfile = { ...SAMPLE_CHILD, child_id: '   ' };
+      const resBlank = await processTeacherAttemptSubmission(
+        validPayload,
+        {
+          sessionId: 'SES-BLANK',
+          turnId: 'TRN-BLANK-1',
+          child: blankChild,
+          activityId: 'greeting',
+          variation: 'تحية الصباح',
+          step: GREETING_STEP,
+          displayedPromptText: GREETING_STEP.defaultPrompt,
+          promptSource: 'static',
+          linguisticChangeNote: null,
+          waitElapsedSec: 4,
+        },
+        db
+      );
+      assertCondition(resBlank.saved === false, 'blank child_id must be rejected');
+      assertCondition(resBlank.errorMessage === MISSING_CHILD_ERROR_MESSAGE, 'blank child_id error message mismatch');
+    });
+
+    // 14. Ensures 0 TurnRecord, ObservationRecord, AdaptiveTraceRecord, or ADAPTIVE_RECOMMENDATION event saved when child = null
+    await testCase('14. Persists 0 TurnRecord, ObservationRecord, AdaptiveTraceRecord, or ADAPTIVE_RECOMMENDATION events when child = null', async () => {
+      const db = createDb();
+      const baseTurns = (await db.getTurns()).length;
+      const baseObs = (await db.getObservations()).length;
+      const baseTraces = (await db.getAdaptiveTraces()).length;
+      const baseEvents = (await db.getSystemEvents()).length;
+
+      const res = await processTeacherAttemptSubmission(
+        {
+          response_type: 'اختيار صورة',
+          initiation_type: 'استجابة بعد التعليمة',
+          support_level: 'مستقل',
+          interaction_partner: 'أسماء',
+          peer_cooperation: null,
+          note_text: 'اختبار عدم الحفظ بدون طفل',
+          attemptInput: {
+            observed_behavior: 'تحقق الهدف',
+            communication_channels: ['اختيار صورة'],
+            primary_communication_channel: 'اختيار صورة',
+            response_independence: 'مستقل',
+            support_types: ['بدون دعم إضافي'],
+            primary_support_type: 'بدون دعم إضافي',
+            child_requests: [],
+            sensory_context: ['بيئة هادئة ومناسبة'],
+            evidence_record: {
+              greeting_response_provided: true,
+              appropriate_channel_used: true,
+            },
+            objective_achieved: true,
+            note_text: 'اختبار عدم الحفظ بدون طفل',
+            wait_elapsed_sec: 5,
+          },
+        },
+        {
+          sessionId: 'SES-NO-SAVE',
+          turnId: 'TRN-NO-SAVE',
+          child: null,
+          activityId: 'greeting',
+          variation: 'تحية الصباح',
+          step: GREETING_STEP,
+          displayedPromptText: GREETING_STEP.defaultPrompt,
+          promptSource: 'static',
+          linguisticChangeNote: null,
+          waitElapsedSec: 5,
+        },
+        db
+      );
+
+      assertCondition(res.saved === false, 'Attempt with null child must not save');
+      assertCondition((await db.getTurns()).length === baseTurns, '0 new turns persisted');
+      assertCondition((await db.getObservations()).length === baseObs, '0 new observations persisted');
+      assertCondition((await db.getAdaptiveTraces()).length === baseTraces, '0 new traces persisted');
+      assertCondition((await db.getSystemEvents()).length === baseEvents, '0 new system events persisted');
+    });
+
+    // 15. Ensures NO synthetic child_id = CH-101 or child_alias = طفل غير محدد is ever created when child = null
+    await testCase('15. Never synthesizes child_id=CH-101 or default child_alias when child = null', async () => {
+      const db = createDb();
+      const beforeObsCh101 = (await db.getObservations()).filter((o) => o.child_id === 'CH-101').length;
+
+      const res = await processTeacherAttemptSubmission(
+        {
+          response_type: 'إشارة',
+          initiation_type: 'استجابة بعد التعليمة',
+          support_level: 'مستقل',
+          interaction_partner: 'أسماء',
+          peer_cooperation: null,
+          note_text: 'فحص عدم إنشاء معرف CH-101 اصطناعياً',
+          attemptInput: {
+            observed_behavior: 'محاولة جزئية',
+            communication_channels: ['إشارة'],
+            primary_communication_channel: 'إشارة',
+            response_independence: 'مستقل',
+            support_types: ['بدون دعم إضافي'],
+            primary_support_type: 'بدون دعم إضافي',
+            child_requests: [],
+            sensory_context: ['بيئة هادئة ومناسبة'],
+            evidence_record: {
+              greeting_response_provided: false,
+              appropriate_channel_used: true,
+            },
+            objective_achieved: false,
+            note_text: 'فحص عدم إنشاء معرف CH-101 اصطناعياً',
+            wait_elapsed_sec: 6,
+          },
+        },
+        {
+          sessionId: 'SES-NO-FAKE-ID',
+          turnId: 'TRN-NO-FAKE-ID',
+          child: null,
+          activityId: 'greeting',
+          variation: 'تحية الصباح',
+          step: GREETING_STEP,
+          displayedPromptText: GREETING_STEP.defaultPrompt,
+          promptSource: 'static',
+          linguisticChangeNote: null,
+          waitElapsedSec: 6,
+        },
+        db
+      );
+
+      assertCondition(res.saved === false, 'Must reject null child');
+      const serialized = JSON.stringify(res);
+      assertCondition(!serialized.includes('CH-101'), 'Result must not reference synthetic CH-101');
+      assertCondition(!serialized.includes('طفل غير محدد'), 'Result must not reference synthetic child_alias');
+
+      const afterTurnsCh101 = (await db.getTurns()).filter((t) => t.child_id === 'CH-101').length;
+      const afterObsCh101 = (await db.getObservations()).filter((o) => o.child_id === 'CH-101').length;
+      const afterTracesCh101 = (await db.getAdaptiveTraces()).filter((t) => t.child_id === 'CH-101').length;
+
+      assertCondition(afterTurnsCh101 === 0, 'No CH-101 turn created');
+      assertCondition(afterObsCh101 === beforeObsCh101, 'No new CH-101 observation created');
+      assertCondition(afterTracesCh101 === 0, 'No CH-101 adaptive trace created');
+    });
+
+    // 16. Ensures successful submission uses the real selected child_id (non-CH-101)
+    await testCase('16. Successful submission stores the exact real child_id and alias across all 3 records', async () => {
+      const db = createDb();
+      const realChild: ChildProfile = {
+        child_id: 'CH-REAL-909',
+        alias: 'مريم',
+        avatar_symbol: '🦋',
+        age_band: '9-10',
+        communication_mode: 'لفظي',
+        language_level: 2,
+        wait_time: 12,
+        preferences: {
+          sensory_notes: 'تفضل الهدوء التام',
+          calm_reinforcer: 'ملصق فراشة',
+          avoid_triggers: 'الأصوات المفاجئة',
+        },
+        created_at: '2026-12-15T10:00:00.000Z',
+      };
+
+      const res = await processTeacherAttemptSubmission(
+        {
+          response_type: 'كلام',
+          initiation_type: 'استجابة بعد التعليمة',
+          support_level: 'مستقل',
+          interaction_partner: 'أسماء',
+          peer_cooperation: null,
+          note_text: 'نطقت التحية بوضوح تام',
+          attemptInput: {
+            observed_behavior: 'تحقق الهدف',
+            communication_channels: ['كلام'],
+            primary_communication_channel: 'كلام',
+            response_independence: 'مستقل',
+            support_types: ['بدون دعم إضافي'],
+            primary_support_type: 'بدون دعم إضافي',
+            child_requests: [],
+            sensory_context: ['بيئة هادئة ومناسبة'],
+            evidence_record: {
+              greeting_response_provided: true,
+              appropriate_channel_used: true,
+            },
+            objective_achieved: true,
+            note_text: 'نطقت التحية بوضوح تام',
+            wait_elapsed_sec: 5,
+          },
+        },
+        {
+          sessionId: 'SES-REAL-909',
+          turnId: 'TRN-REAL-909',
+          child: realChild,
+          activityId: 'greeting',
+          variation: 'تحية الصباح',
+          step: GREETING_STEP,
+          displayedPromptText: GREETING_STEP.defaultPrompt,
+          promptSource: 'static',
+          linguisticChangeNote: null,
+          waitElapsedSec: 5,
+        },
+        db
+      );
+
+      assertCondition(res.saved === true, 'Real child submission must save');
+      assertCondition(res.turn!.child_id === 'CH-REAL-909', 'Turn child_id must match real child');
+      assertCondition(res.observation!.child_id === 'CH-REAL-909', 'Observation child_id must match real child');
+      assertCondition(res.trace!.child_id === 'CH-REAL-909', 'Trace child_id must match real child');
+      assertCondition(res.trace!.child_alias === '🦋 مريم', 'Trace child_alias must match real child');
+      assertCondition(
+        res.trace!.composite_key.startsWith('CH-REAL-909__'),
+        'Trace composite_key must be keyed by real child_id'
+      );
+      assertCondition(
+        res.trace!.reference_wait_time_sec === 12,
+        'Trace reference_wait_time_sec must match real child wait_time'
+      );
+    });
+
+    // 17. Modal submission error handling: displays understandable error, keeps modal open, resets saving state
+    await testCase('17. ResponseLogModal submission error handling shows clear message, keeps modal open, and resets saving state', async () => {
+      const dummyPayload: TeacherLogSubmissionPayload = {
+        response_type: 'كلام',
+        initiation_type: 'استجابة بعد التعليمة',
+        support_level: 'مستقل',
+        interaction_partner: 'أسماء',
+        peer_cooperation: null,
+        note_text: 'اختبار فشل الإرسال',
+        attemptInput: {
+          observed_behavior: 'تحقق الهدف',
+          communication_channels: ['كلام'],
+          primary_communication_channel: 'كلام',
+          response_independence: 'مستقل',
+          support_types: ['بدون دعم إضافي'],
+          primary_support_type: 'بدون دعم إضافي',
+          child_requests: [],
+          sensory_context: ['بيئة هادئة ومناسبة'],
+          evidence_record: {
+            greeting_response_provided: true,
+            appropriate_channel_used: true,
+          },
+          objective_achieved: true,
+          note_text: 'اختبار فشل الإرسال',
+          wait_elapsed_sec: 4,
+        },
+      };
+
+      // Case A: onSaveLog throws an exception
+      let closeCallsA = 0;
+      const savingStatesA: boolean[] = [];
+      const capturedA: { error: string | null } = { error: null };
+      const outcomeA = await executeTeacherLogSubmission({
+        payload: dummyPayload,
+        onSaveLog: async () => {
+          throw new Error('انقطع الاتصال بقاعدة البيانات');
+        },
+        onClose: () => {
+          closeCallsA += 1;
+        },
+        setSaving: (s) => savingStatesA.push(s),
+        setServerValidation: () => {},
+        setSubmissionError: (msg) => {
+          capturedA.error = msg;
+        },
+      });
+
+      assertCondition(outcomeA.saved === false, 'Thrown error must yield saved=false');
+      assertCondition(closeCallsA === 0, 'Modal must stay open when onSaveLog throws');
+      assertCondition(
+        savingStatesA[0] === true && savingStatesA[savingStatesA.length - 1] === false,
+        'saving state must start true and reset to false on throw'
+      );
+      assertCondition(
+        Boolean(
+          capturedA.error &&
+            capturedA.error.includes('تعذر حفظ المحاولة') &&
+            capturedA.error.includes('انقطع الاتصال بقاعدة البيانات')
+        ),
+        `Expected understandable Arabic error message, got: ${capturedA.error}`
+      );
+
+      // Case B: onSaveLog returns { saved: false, errorMessage: MISSING_CHILD_ERROR_MESSAGE }
+      let closeCallsB = 0;
+      const savingStatesB: boolean[] = [];
+      const capturedB: { error: string | null } = { error: null };
+      const outcomeB = await executeTeacherLogSubmission({
+        payload: dummyPayload,
+        onSaveLog: async () => ({
+          saved: false,
+          errorMessage: MISSING_CHILD_ERROR_MESSAGE,
+          validation: {
+            valid: false,
+            blockingErrors: [],
+            warnings: [],
+            requiresTeacherOverrideNote: false,
+          },
+          recommendation: null,
+        }),
+        onClose: () => {
+          closeCallsB += 1;
+        },
+        setSaving: (s) => savingStatesB.push(s),
+        setServerValidation: () => {},
+        setSubmissionError: (msg) => {
+          capturedB.error = msg;
+        },
+      });
+
+      assertCondition(outcomeB.saved === false, 'Unsaved missing-child result must yield saved=false');
+      assertCondition(closeCallsB === 0, 'Modal must stay open on unsaved missing-child result');
+      assertCondition(
+        savingStatesB[0] === true && savingStatesB[savingStatesB.length - 1] === false,
+        'saving state must start true and reset to false on unsaved result'
+      );
+      assertCondition(
+        capturedB.error === MISSING_CHILD_ERROR_MESSAGE,
+        `Expected exact missing-child error message in modal, got: ${capturedB.error}`
       );
     });
 

@@ -48,10 +48,24 @@ export interface AdaptiveSubmissionContext {
   selectedCardLabel?: string | null;
 }
 
+export const MISSING_CHILD_ERROR_MESSAGE =
+  'يرجى إضافة طفل أو اختيار ملف طفل قبل تسجيل المحاولة';
+
+export function hasValidChildId(
+  child: ChildProfile | null | undefined
+): child is ChildProfile {
+  return Boolean(
+    child &&
+      typeof child.child_id === 'string' &&
+      child.child_id.trim().length > 0
+  );
+}
+
 export interface AdaptiveSubmissionResult {
   saved: boolean;
   validation: AttemptValidationResult;
-  recommendation: AdaptiveRecommendation;
+  recommendation: AdaptiveRecommendation | null;
+  errorMessage?: string;
   trace?: AdaptiveTraceRecord;
   turn?: TurnRecord;
   observation?: ObservationRecord;
@@ -119,41 +133,40 @@ export async function processTeacherAttemptSubmission(
   context: AdaptiveSubmissionContext,
   database: DualSyncDatabase = db
 ): Promise<AdaptiveSubmissionResult> {
+  // Data integrity guard: never synthesize a default/fallback child profile
+  if (!hasValidChildId(context.child)) {
+    return {
+      saved: false,
+      errorMessage: MISSING_CHILD_ERROR_MESSAGE,
+      validation: {
+        valid: false,
+        blockingErrors: [],
+        warnings: [],
+        requiresTeacherOverrideNote: false,
+      },
+      recommendation: null,
+    };
+  }
+
+  const child = context.child;
+  const childId = child.child_id.trim();
+  const childAliasDisplay = `${child.avatar_symbol} ${child.alias}`;
+
   const policyConfig = database.getPolicyConfig();
   const objectiveDef = context.step.objective;
 
-  const fallbackChild: ChildProfile = context.child ?? {
-    child_id: 'CH-101',
-    alias: 'طفل غير محدد',
-    avatar_symbol: '🌟',
-    age_band: '6-8',
-    communication_mode: 'متنوع',
-    language_level: 1,
-    wait_time: 10,
-    preferences: {
-      sensory_notes: '',
-      calm_reinforcer: '',
-      avoid_triggers: '',
-    },
-    created_at: new Date().toISOString(),
-  };
-
   const childForEngine = {
-    child_id: fallbackChild.child_id,
-    language_level: fallbackChild.language_level,
-    communication_mode: fallbackChild.communication_mode,
-    wait_time: fallbackChild.wait_time,
-    preferences: fallbackChild.preferences,
+    child_id: childId,
+    language_level: child.language_level,
+    communication_mode: child.communication_mode,
+    wait_time: child.wait_time,
+    preferences: child.preferences,
   };
-
-  const childAliasDisplay = context.child
-    ? `${context.child.avatar_symbol} ${context.child.alias}`
-    : 'طفل غير محدد';
 
   // Retrieve adaptive traces for this child + objective
   const priorTraces = await database.getAdaptiveTracesByObjective(
     {
-      child_id: fallbackChild.child_id,
+      child_id: childId,
       activity_id: context.activityId,
       variation: context.variation,
       step_id: context.step.step_id,
@@ -168,7 +181,7 @@ export async function processTeacherAttemptSubmission(
   const priorLegacyTurns = getObjectiveHistory(
     allTurns,
     {
-      child_id: fallbackChild.child_id,
+      child_id: childId,
       activity_id: context.activityId,
       variation: context.variation,
       step_id: context.step.step_id,
@@ -206,7 +219,7 @@ export async function processTeacherAttemptSubmission(
   const observationId = createUniqueRecordId('OBS');
   const traceId = createUniqueRecordId('TRC');
   const compositeKey = buildCompositeObjectiveKey({
-    child_id: fallbackChild.child_id,
+    child_id: childId,
     activity_id: context.activityId,
     variation: context.variation,
     step_id: context.step.step_id,
@@ -232,7 +245,7 @@ export async function processTeacherAttemptSubmission(
   const newTurn: TurnRecord = {
     turn_id: context.turnId,
     session_id: context.sessionId,
-    child_id: fallbackChild.child_id,
+    child_id: childId,
     child_alias: childAliasDisplay,
     activity_id: context.activityId,
     variation: context.variation,
@@ -270,7 +283,7 @@ export async function processTeacherAttemptSubmission(
     observation_id: observationId,
     session_id: context.sessionId,
     turn_id: context.turnId,
-    child_id: fallbackChild.child_id,
+    child_id: childId,
     child_alias: childAliasDisplay,
     activity_id: context.activityId,
     step_id: context.step.step_id,
@@ -309,7 +322,7 @@ export async function processTeacherAttemptSubmission(
     turn_id: context.turnId,
     observation_id: observationId,
     session_id: context.sessionId,
-    child_id: fallbackChild.child_id,
+    child_id: childId,
     child_alias: childAliasDisplay,
     activity_id: context.activityId,
     variation: context.variation,
@@ -348,7 +361,7 @@ export async function processTeacherAttemptSubmission(
     parent_turn_id: parentTurnId,
     next_turn_outcome: 'pending',
     wait_elapsed_sec: waitElapsed,
-    reference_wait_time_sec: fallbackChild.wait_time,
+    reference_wait_time_sec: child.wait_time,
     created_at: nowIso,
     updated_at: nowIso,
   };
