@@ -63,8 +63,26 @@ export const INVALID_SUPPORT_ERROR_MESSAGE =
 export const INVALID_STRATEGY_ERROR_MESSAGE =
   'الاستراتيجية اللغوية المختارة غير معتمدة في النظام.';
 
+export const R1_SKIP_SAFETY_NOTICE_AR =
+  'تنبيه: تخطي توثيق توصية الاستراحة لا يعني تجاهل طلب الاستراحة أو السماح بإجبار الطفل على مواصلة النشاط. تبقى سلامة الطفل واحترام رفضه أولوية قصوى.';
+
+export const R1_MISSING_BREAK_PAUSE_MESSAGE =
+  'لا يمكن حفظ القرار على قاعدة R1_BREAK_OR_REFUSAL بدون الاحتفاظ بدعم «وقفة استراحة وتهدئة مع المعزز الهادئ» (calm_break_pause).';
+
+export const R1_STRATEGY_FORBIDDEN_MESSAGE =
+  'لا يُسمح باعتماد أي استراتيجية لغوية غير null عند تفعيل قاعدة R1_BREAK_OR_REFUSAL؛ هذه الحالة تستوجب التوقف المؤقت واحترام رفض الطفل دون توليد تعليمات جديدة.';
+
+export const R1_EXTRA_SUPPORT_FORBIDDEN_MESSAGE =
+  'عند تعديل توصية R1_BREAK_OR_REFUSAL لا يُسمح بإضافة أي دعم غير موجود أصلاً في التوصية الأصلية لهذا السجل.';
+
+export const R1_ACCEPT_INVALID_DATA_MESSAGE =
+  'بيانات توصية R1_BREAK_OR_REFUSAL غير متسقة (يجب أن تتضمن calm_break_pause وأن تكون الاستراتيجية اللغوية null). تم رفض قبول القرار لحماية سلامة الطفل.';
+
 export const RHYTHMIC_CLOZE_POLICY_BLOCKED_MESSAGE =
   'لا يمكن اعتماد استراتيجية الإكمال اللفظي الموجه (rhythmic_cloze) لهذا الطفل لأن نمط تواصله «بصري / بطاقات» والسياسة المعتمدة (allowRhythmicClozeForNonVerbal) تمنعها.';
+
+export const RHYTHMIC_CLOZE_UNKNOWN_MODE_MESSAGE =
+  'لا يمكن اعتماد استراتيجية الإكمال اللفظي الموجه (rhythmic_cloze) لأن نمط تواصل الطفل غير معروف أو تعذر العثور على ملفه؛ لا يُفترض أن الطفل لفظي عند غياب البيانات.';
 
 export const NON_VERBAL_COMMUNICATION_MODE: ChildProfile['communication_mode'] =
   'بصري / بطاقات';
@@ -79,6 +97,11 @@ export interface ResolvedTraceCurriculumLabels {
 
 export interface RhythmicClozePolicyCheck {
   allowed: boolean;
+  reason:
+    | 'unknown_mode'
+    | 'policy_disallowed'
+    | 'policy_allowed'
+    | 'known_mode_allowed';
   noteAr: string | null;
 }
 
@@ -110,6 +133,8 @@ export type TeacherDecisionErrorCode =
   | 'DUPLICATE_IN_FLIGHT'
   | 'INVALID_SUPPORT'
   | 'INVALID_STRATEGY'
+  | 'R1_SAFETY_VIOLATION'
+  | 'UNKNOWN_COMMUNICATION_MODE'
   | 'POLICY_DISALLOWED_STRATEGY'
   | 'UPDATE_FAILED';
 
@@ -162,14 +187,32 @@ export function resolveTraceCurriculumLabels(
 
 /**
  * Checks whether `rhythmic_cloze` may be selected/approved for this trace and child,
- * respecting `trace.policy_snapshot.allowRhythmicClozeForNonVerbal`.
+ * failing closed when `childCommunicationMode` is unknown/null and respecting
+ * `trace.policy_snapshot.allowRhythmicClozeForNonVerbal` for visual/card mode.
  */
 export function isRhythmicClozeAllowedForTrace(
   trace: Pick<AdaptiveTraceRecord, 'policy_snapshot'>,
   childCommunicationMode?: ChildProfile['communication_mode'] | null
 ): RhythmicClozePolicyCheck {
-  if (childCommunicationMode !== NON_VERBAL_COMMUNICATION_MODE) {
-    return { allowed: true, noteAr: null };
+  const normalizedMode =
+    typeof childCommunicationMode === 'string'
+      ? childCommunicationMode.trim()
+      : '';
+
+  if (!normalizedMode) {
+    return {
+      allowed: false,
+      reason: 'unknown_mode',
+      noteAr: RHYTHMIC_CLOZE_UNKNOWN_MODE_MESSAGE,
+    };
+  }
+
+  if (normalizedMode !== NON_VERBAL_COMMUNICATION_MODE) {
+    return {
+      allowed: true,
+      reason: 'known_mode_allowed',
+      noteAr: null,
+    };
   }
 
   const allowedByPolicy = Boolean(
@@ -178,6 +221,7 @@ export function isRhythmicClozeAllowedForTrace(
   if (!allowedByPolicy) {
     return {
       allowed: false,
+      reason: 'policy_disallowed',
       noteAr:
         'ممنوعة وفق السياسة المعتمدة لهذا السجل (allowRhythmicClozeForNonVerbal = false) لأن نمط تواصل الطفل «بصري / بطاقات».',
     };
@@ -185,6 +229,7 @@ export function isRhythmicClozeAllowedForTrace(
 
   return {
     allowed: true,
+    reason: 'policy_allowed',
     noteAr:
       'مسموحة وفق السياسة المعتمدة لهذا السجل (allowRhythmicClozeForNonVerbal = true)، وليست إلزامية.',
   };
@@ -363,7 +408,53 @@ export async function submitTeacherDecision(
       appliedStrategy = null;
     }
 
-    // 4. Enforce communication mode & policy_snapshot rule for rhythmic_cloze
+    // 3b. Hard Pedagogical Safety Gate for R1_BREAK_OR_REFUSAL (cannot be bypassed)
+    if (existingTrace.triggered_rule_id === 'R1_BREAK_OR_REFUSAL') {
+      if (input.decision === 'accepted') {
+        if (
+          appliedStrategy !== null ||
+          !appliedSupports.includes('calm_break_pause')
+        ) {
+          return {
+            ok: false,
+            errorCode: 'R1_SAFETY_VIOLATION',
+            errorMessage: R1_ACCEPT_INVALID_DATA_MESSAGE,
+          };
+        }
+      } else if (input.decision === 'modified') {
+        if (appliedStrategy !== null) {
+          return {
+            ok: false,
+            errorCode: 'R1_SAFETY_VIOLATION',
+            errorMessage: R1_STRATEGY_FORBIDDEN_MESSAGE,
+          };
+        }
+        if (!appliedSupports.includes('calm_break_pause')) {
+          return {
+            ok: false,
+            errorCode: 'R1_SAFETY_VIOLATION',
+            errorMessage: R1_MISSING_BREAK_PAUSE_MESSAGE,
+          };
+        }
+        const originalSupportSet = new Set<UiSensorySupportId>(
+          existingTrace.recommended_ui_supports || []
+        );
+        const hasExtraSupport = appliedSupports.some(
+          (supportId) => !originalSupportSet.has(supportId)
+        );
+        if (hasExtraSupport) {
+          return {
+            ok: false,
+            errorCode: 'R1_SAFETY_VIOLATION',
+            errorMessage: R1_EXTRA_SUPPORT_FORBIDDEN_MESSAGE,
+          };
+        }
+      }
+      // For 'skipped': appliedSupports stays [] and appliedStrategy stays null;
+      // skipping documentation never overrides respecting the break/refusal.
+    }
+
+    // 4. Enforce communication mode & policy_snapshot rule for rhythmic_cloze (fail-closed if mode is unknown)
     if (appliedStrategy === 'rhythmic_cloze') {
       let commMode = input.childCommunicationMode ?? null;
       if (!commMode) {
@@ -382,8 +473,14 @@ export async function submitTeacherDecision(
       if (!policyCheck.allowed) {
         return {
           ok: false,
-          errorCode: 'POLICY_DISALLOWED_STRATEGY',
-          errorMessage: RHYTHMIC_CLOZE_POLICY_BLOCKED_MESSAGE,
+          errorCode:
+            policyCheck.reason === 'unknown_mode'
+              ? 'UNKNOWN_COMMUNICATION_MODE'
+              : 'POLICY_DISALLOWED_STRATEGY',
+          errorMessage:
+            policyCheck.reason === 'unknown_mode'
+              ? RHYTHMIC_CLOZE_UNKNOWN_MODE_MESSAGE
+              : RHYTHMIC_CLOZE_POLICY_BLOCKED_MESSAGE,
         };
       }
     }

@@ -923,7 +923,384 @@ async function runTests() {
       );
     });
 
-    console.log(`\nPhase 3-B tests passed: ${passed}/18`);
+    // ==================== PHASE 3-B FINAL PEDAGOGICAL SAFETY PATCH TESTS ====================
+
+    // Case 19 (New 1): Reject R1 modification when choosing core_reduction
+    await runCase(
+      'R1 safety: rejects modify when core_reduction is selected',
+      async () => {
+        const { database } = createDb();
+        await database.upsertChild(VERBAL_CHILD);
+        const trace = makePendingTrace({
+          trace_id: 'TRC-R1-CORE',
+          triggered_rule_id: 'R1_BREAK_OR_REFUSAL',
+          recommended_ui_supports: ['calm_break_pause', 'audio_sensory_adjustment'],
+          recommended_linguistic_strategy: null,
+        });
+        await database.insertAdaptiveTrace(trace);
+
+        const res = await submitTeacherDecision(
+          {
+            trace_id: trace.trace_id,
+            decision: 'modified',
+            appliedUiSupports: ['calm_break_pause'],
+            appliedLinguisticStrategy: 'core_reduction',
+          },
+          database
+        );
+        assertCondition(res.ok === false, 'R1 modify with core_reduction must be rejected');
+        assertCondition(res.errorCode === 'R1_SAFETY_VIOLATION', 'errorCode=R1_SAFETY_VIOLATION');
+      }
+    );
+
+    // Case 20 (New 2): Reject R1 modification when choosing binary_choice_phrasing
+    await runCase(
+      'R1 safety: rejects modify when binary_choice_phrasing is selected',
+      async () => {
+        const { database } = createDb();
+        await database.upsertChild(VERBAL_CHILD);
+        const trace = makePendingTrace({
+          trace_id: 'TRC-R1-BINARY',
+          triggered_rule_id: 'R1_BREAK_OR_REFUSAL',
+          recommended_ui_supports: ['calm_break_pause'],
+          recommended_linguistic_strategy: null,
+        });
+        await database.insertAdaptiveTrace(trace);
+
+        const res = await submitTeacherDecision(
+          {
+            trace_id: trace.trace_id,
+            decision: 'modified',
+            appliedUiSupports: ['calm_break_pause'],
+            appliedLinguisticStrategy: 'binary_choice_phrasing',
+          },
+          database
+        );
+        assertCondition(
+          res.ok === false,
+          'R1 modify with binary_choice_phrasing must be rejected'
+        );
+        assertCondition(res.errorCode === 'R1_SAFETY_VIOLATION', 'errorCode=R1_SAFETY_VIOLATION');
+      }
+    );
+
+    // Case 21 (New 3): Reject R1 modification when removing calm_break_pause
+    await runCase(
+      'R1 safety: rejects modify when calm_break_pause is removed',
+      async () => {
+        const { database } = createDb();
+        await database.upsertChild(VERBAL_CHILD);
+        const trace = makePendingTrace({
+          trace_id: 'TRC-R1-NO-PAUSE',
+          triggered_rule_id: 'R1_BREAK_OR_REFUSAL',
+          recommended_ui_supports: ['calm_break_pause', 'audio_sensory_adjustment'],
+          recommended_linguistic_strategy: null,
+        });
+        await database.insertAdaptiveTrace(trace);
+
+        const res = await submitTeacherDecision(
+          {
+            trace_id: trace.trace_id,
+            decision: 'modified',
+            appliedUiSupports: ['audio_sensory_adjustment'],
+            appliedLinguisticStrategy: null,
+          },
+          database
+        );
+        assertCondition(
+          res.ok === false,
+          'R1 modify without calm_break_pause must be rejected'
+        );
+        assertCondition(res.errorCode === 'R1_SAFETY_VIOLATION', 'errorCode=R1_SAFETY_VIOLATION');
+      }
+    );
+
+    // Case 22 (New 4): Allow valid R1 modification (keep pause, drop secondary, reject extra support)
+    await runCase(
+      'R1 safety: allows modify keeping calm_break_pause & dropping secondary support, rejects extra support outside original list',
+      async () => {
+        const { database } = createDb();
+        await database.upsertChild(VERBAL_CHILD);
+        const trace = makePendingTrace({
+          trace_id: 'TRC-R1-VALID-MOD',
+          triggered_rule_id: 'R1_BREAK_OR_REFUSAL',
+          recommended_ui_supports: ['calm_break_pause', 'audio_sensory_adjustment'],
+          recommended_linguistic_strategy: null,
+        });
+        await database.insertAdaptiveTrace(trace);
+
+        // Adding a support not in recommended_ui_supports must fail
+        const extraRes = await submitTeacherDecision(
+          {
+            trace_id: trace.trace_id,
+            decision: 'modified',
+            appliedUiSupports: ['calm_break_pause', 'visual_target_highlight'],
+            appliedLinguisticStrategy: null,
+          },
+          database
+        );
+        assertCondition(extraRes.ok === false, 'Extra support outside R1 original list must be rejected');
+        assertCondition(
+          extraRes.errorCode === 'R1_SAFETY_VIOLATION',
+          'errorCode=R1_SAFETY_VIOLATION'
+        );
+
+        // Keeping calm_break_pause and dropping secondary audio_sensory_adjustment must succeed
+        const okRes = await submitTeacherDecision(
+          {
+            trace_id: trace.trace_id,
+            decision: 'modified',
+            appliedUiSupports: ['calm_break_pause'],
+            appliedLinguisticStrategy: null,
+            teacherNote: 'تم الاكتفاء بوقفة الاستراحة الأساسية فقط بدون تعديل الصوت.',
+          },
+          database
+        );
+        assertCondition(okRes.ok === true, 'Valid R1 modify should succeed');
+        assertCondition(
+          okRes.updatedTrace!.teacher_decision === 'modified',
+          'teacher_decision=modified'
+        );
+        assertCondition(
+          JSON.stringify(okRes.updatedTrace!.applied_ui_supports) ===
+            JSON.stringify(['calm_break_pause']),
+          'applied_ui_supports contains calm_break_pause only'
+        );
+        assertCondition(
+          okRes.updatedTrace!.applied_linguistic_strategy === null,
+          'applied_linguistic_strategy must remain null'
+        );
+        assertCondition(
+          JSON.stringify(okRes.updatedTrace!.recommended_ui_supports) ===
+            JSON.stringify(['calm_break_pause', 'audio_sensory_adjustment']),
+          'original recommended_ui_supports remains unchanged'
+        );
+      }
+    );
+
+    // Case 23 (New 5): Accept R1 keeps strategy null (and rejects corrupted R1 accept)
+    await runCase(
+      'R1 safety: accept keeps strategy null and rejects inconsistent R1 trace missing pause or having non-null strategy',
+      async () => {
+        const { database } = createDb();
+        await database.upsertChild(VERBAL_CHILD);
+
+        const validR1 = makePendingTrace({
+          trace_id: 'TRC-R1-ACCEPT-OK',
+          triggered_rule_id: 'R1_BREAK_OR_REFUSAL',
+          recommended_ui_supports: ['calm_break_pause', 'audio_sensory_adjustment'],
+          recommended_linguistic_strategy: null,
+        });
+        await database.insertAdaptiveTrace(validR1);
+
+        const okAccept = await submitTeacherDecision(
+          { trace_id: validR1.trace_id, decision: 'accepted' },
+          database
+        );
+        assertCondition(okAccept.ok === true, 'Valid R1 accept succeeds');
+        assertCondition(
+          okAccept.updatedTrace!.applied_linguistic_strategy === null,
+          'R1 accept keeps strategy null'
+        );
+        assertCondition(
+          okAccept.updatedTrace!.applied_ui_supports.includes('calm_break_pause'),
+          'R1 accept includes calm_break_pause'
+        );
+
+        // Corrupted R1 trace with non-null strategy must be rejected on accept
+        const corruptR1 = makePendingTrace({
+          trace_id: 'TRC-R1-ACCEPT-BAD',
+          triggered_rule_id: 'R1_BREAK_OR_REFUSAL',
+          recommended_ui_supports: ['calm_break_pause'],
+          recommended_linguistic_strategy: 'core_reduction',
+        });
+        await database.insertAdaptiveTrace(corruptR1);
+
+        const badAccept = await submitTeacherDecision(
+          { trace_id: corruptR1.trace_id, decision: 'accepted' },
+          database
+        );
+        assertCondition(badAccept.ok === false, 'Corrupted R1 accept must be rejected');
+        assertCondition(
+          badAccept.errorCode === 'R1_SAFETY_VIOLATION',
+          'errorCode=R1_SAFETY_VIOLATION'
+        );
+      }
+    );
+
+    // Case 24 (New 6): Unknown/null communication_mode cannot bypass rhythmic_cloze check
+    await runCase(
+      'Unknown communication mode (null) blocks rhythmic_cloze in helper check',
+      () => {
+        const trace = makePendingTrace({
+          trace_id: 'TRC-MODE-NULL-HELPER',
+          policy_snapshot: { ...POLICY_ALLOW_CLOZE },
+        });
+        const checkNull = isRhythmicClozeAllowedForTrace(trace, null);
+        assertCondition(checkNull.allowed === false, 'null mode must block rhythmic_cloze');
+        assertCondition(
+          checkNull.reason === 'unknown_mode',
+          'reason must be unknown_mode'
+        );
+        const checkUndefined = isRhythmicClozeAllowedForTrace(trace, undefined);
+        assertCondition(
+          checkUndefined.allowed === false,
+          'undefined mode must block rhythmic_cloze'
+        );
+        assertCondition(
+          checkUndefined.reason === 'unknown_mode',
+          'reason must be unknown_mode'
+        );
+      }
+    );
+
+    // Case 25 (New 7): Reject rhythmic_cloze when child profile cannot be found
+    await runCase(
+      'Rejects rhythmic_cloze when child profile and communication mode cannot be found',
+      async () => {
+        const { database } = createDb();
+        // Deliberately do NOT insert child CH-MISSING-999
+        const trace = makePendingTrace({
+          trace_id: 'TRC-CHILD-MISSING',
+          child_id: 'CH-MISSING-999',
+          child_alias: 'غير معروف',
+          policy_snapshot: { ...POLICY_ALLOW_CLOZE },
+          recommended_linguistic_strategy: 'linguistic_modeling',
+        });
+        await database.insertAdaptiveTrace(trace);
+
+        const res = await submitTeacherDecision(
+          {
+            trace_id: trace.trace_id,
+            decision: 'modified',
+            appliedUiSupports: ['visual_target_highlight'],
+            appliedLinguisticStrategy: 'rhythmic_cloze',
+            childCommunicationMode: null,
+          },
+          database
+        );
+        assertCondition(
+          res.ok === false,
+          'rhythmic_cloze must be rejected when child profile is missing'
+        );
+        assertCondition(
+          res.errorCode === 'UNKNOWN_COMMUNICATION_MODE',
+          'errorCode=UNKNOWN_COMMUNICATION_MODE'
+        );
+      }
+    );
+
+    // Case 26 (New 8): Still allow rhythmic_cloze for visual/cards child when policy explicitly allows it
+    await runCase(
+      'Still allows rhythmic_cloze for visual/cards child when allowRhythmicClozeForNonVerbal=true',
+      async () => {
+        const { database } = createDb();
+        await database.upsertChild(NON_VERBAL_CHILD);
+        const trace = makePendingTrace({
+          trace_id: 'TRC-VISUAL-ALLOW-PATCH',
+          child_id: NON_VERBAL_CHILD.child_id,
+          child_alias: NON_VERBAL_CHILD.alias,
+          policy_version: POLICY_ALLOW_CLOZE.policy_version,
+          policy_snapshot: { ...POLICY_ALLOW_CLOZE },
+          recommended_linguistic_strategy: 'linguistic_modeling',
+        });
+        await database.insertAdaptiveTrace(trace);
+
+        // Omit childCommunicationMode so submitTeacherDecision resolves it from children list
+        const res = await submitTeacherDecision(
+          {
+            trace_id: trace.trace_id,
+            decision: 'modified',
+            appliedUiSupports: ['visual_target_highlight'],
+            appliedLinguisticStrategy: 'rhythmic_cloze',
+          },
+          database
+        );
+        assertCondition(
+          res.ok === true,
+          'rhythmic_cloze must remain allowed when visual child policy explicitly allows it'
+        );
+        assertCondition(
+          res.updatedTrace!.applied_linguistic_strategy === 'rhythmic_cloze',
+          'applied_linguistic_strategy saved as rhythmic_cloze'
+        );
+      }
+    );
+
+    // Case 27 (New 9): Rejected decisions leave trace pending/unchanged and create zero TEACHER_DECISION events (+ 0 fetch calls)
+    await runCase(
+      'Rejected R1 and unknown-mode decisions do not mutate the trace or log TEACHER_DECISION (and 0 fetch calls)',
+      async () => {
+        const { database } = createDb();
+        const traceR1 = makePendingTrace({
+          trace_id: 'TRC-REJECT-AUDIT-R1',
+          child_id: 'CH-MISSING-AUDIT',
+          triggered_rule_id: 'R1_BREAK_OR_REFUSAL',
+          recommended_ui_supports: ['calm_break_pause'],
+          recommended_linguistic_strategy: null,
+        });
+        await database.insertAdaptiveTrace(traceR1);
+
+        const traceCloze = makePendingTrace({
+          trace_id: 'TRC-REJECT-AUDIT-MODE',
+          child_id: 'CH-MISSING-AUDIT',
+          policy_snapshot: { ...POLICY_ALLOW_CLOZE },
+          recommended_ui_supports: ['visual_target_highlight'],
+          recommended_linguistic_strategy: 'linguistic_modeling',
+        });
+        await database.insertAdaptiveTrace(traceCloze);
+
+        const r1Reject = await submitTeacherDecision(
+          {
+            trace_id: traceR1.trace_id,
+            decision: 'modified',
+            appliedUiSupports: [],
+            appliedLinguisticStrategy: 'core_reduction',
+          },
+          database
+        );
+        assertCondition(r1Reject.ok === false, 'R1 invalid modify rejected');
+
+        const modeReject = await submitTeacherDecision(
+          {
+            trace_id: traceCloze.trace_id,
+            decision: 'modified',
+            appliedUiSupports: ['visual_target_highlight'],
+            appliedLinguisticStrategy: 'rhythmic_cloze',
+          },
+          database
+        );
+        assertCondition(modeReject.ok === false, 'Unknown-mode rhythmic_cloze rejected');
+
+        const storedR1 = (await database.getAdaptiveTraces({ trace_id: traceR1.trace_id }))[0];
+        const storedCloze = (
+          await database.getAdaptiveTraces({ trace_id: traceCloze.trace_id })
+        )[0];
+
+        assertCondition(storedR1.teacher_decision === 'pending', 'R1 trace remains pending');
+        assertCondition(storedR1.applied_ui_supports.length === 0, 'R1 applied supports empty');
+        assertCondition(storedR1.applied_linguistic_strategy === null, 'R1 applied strategy null');
+        assertCondition(storedCloze.teacher_decision === 'pending', 'Mode trace remains pending');
+        assertCondition(
+          storedCloze.applied_linguistic_strategy === null,
+          'Mode applied strategy null'
+        );
+
+        const decisionEvents = (await database.getSystemEvents()).filter(
+          (e) => e.event_type === 'TEACHER_DECISION'
+        );
+        assertCondition(
+          decisionEvents.length === 0,
+          `Expected 0 TEACHER_DECISION events, got ${decisionEvents.length}`
+        );
+        assertCondition(
+          fetchCallCount === 0,
+          `Expected 0 fetch calls across all 27 tests, got ${fetchCallCount}`
+        );
+      }
+    );
+
+    console.log(`\nPhase 3-B tests passed: ${passed}/27`);
 
     if (samples.before && samples.after && samples.decisionEvent) {
       const before = samples.before;

@@ -22,6 +22,7 @@ import {
 import {
   LINGUISTIC_STRATEGY_IDS,
   R1_PAUSE_NOTICE_AR,
+  R1_SKIP_SAFETY_NOTICE_AR,
   TEACHER_DECISION_BANNER_AR,
   TEACHER_DECISION_LABELS_AR,
   TeacherDecisionResult,
@@ -102,21 +103,32 @@ export const AdaptiveDecisionPanel: React.FC<AdaptiveDecisionPanelProps> = ({
     childrenList.find((c) => c.child_id === childId);
 
   const openModifyMode = (trace: AdaptiveTraceRecord) => {
+    const isBreakRule = trace.triggered_rule_id === 'R1_BREAK_OR_REFUSAL';
     const child = getChildProfile(trace.child_id);
     const rhythmicCheck = isRhythmicClozeAllowedForTrace(
       trace,
       child?.communication_mode ?? null
     );
-    const initialStrategy =
-      trace.recommended_linguistic_strategy === 'rhythmic_cloze' &&
-      !rhythmicCheck.allowed
-        ? null
-        : trace.recommended_linguistic_strategy;
+    const initialStrategy = isBreakRule
+      ? null
+      : trace.recommended_linguistic_strategy === 'rhythmic_cloze' &&
+        !rhythmicCheck.allowed
+      ? null
+      : trace.recommended_linguistic_strategy;
+
+    const initialSupports: UiSensorySupportId[] = isBreakRule
+      ? Array.from(
+          new Set([
+            'calm_break_pause' as UiSensorySupportId,
+            ...(trace.recommended_ui_supports || []),
+          ])
+        )
+      : [...(trace.recommended_ui_supports || [])];
 
     setSkippingTraceId(null);
     setSkipNote('');
     setEditingTraceId(trace.trace_id);
-    setDraftSupports([...(trace.recommended_ui_supports || [])]);
+    setDraftSupports(initialSupports);
     setDraftStrategy(initialStrategy);
     setDraftNote('');
     setErrorByTraceId((prev) => {
@@ -150,7 +162,13 @@ export const AdaptiveDecisionPanel: React.FC<AdaptiveDecisionPanelProps> = ({
     setSkipNote('');
   };
 
-  const toggleDraftSupport = (supportId: UiSensorySupportId) => {
+  const toggleDraftSupport = (
+    supportId: UiSensorySupportId,
+    isBreakRule: boolean
+  ) => {
+    if (isBreakRule && supportId === 'calm_break_pause') {
+      return;
+    }
     setDraftSupports((prev) =>
       prev.includes(supportId)
         ? prev.filter((id) => id !== supportId)
@@ -252,10 +270,23 @@ export const AdaptiveDecisionPanel: React.FC<AdaptiveDecisionPanelProps> = ({
           trace,
           child?.communication_mode ?? null
         );
+        const isAcceptBlockedByR1 =
+          isBreakRule &&
+          (trace.recommended_linguistic_strategy !== null ||
+            !trace.recommended_ui_supports.includes('calm_break_pause'));
         const isAcceptBlockedByPolicy =
-          trace.recommended_linguistic_strategy === 'rhythmic_cloze' &&
-          !rhythmicPolicy.allowed;
+          isAcceptBlockedByR1 ||
+          (trace.recommended_linguistic_strategy === 'rhythmic_cloze' &&
+            !rhythmicPolicy.allowed);
         const warnings = latestWarningsByTraceId[trace.trace_id] || [];
+        const modifiableSupportIds: readonly UiSensorySupportId[] = isBreakRule
+          ? Array.from(
+              new Set([
+                'calm_break_pause' as UiSensorySupportId,
+                ...(trace.recommended_ui_supports || []),
+              ])
+            )
+          : UI_SUPPORT_IDS;
 
         return (
           <article
@@ -408,10 +439,14 @@ export const AdaptiveDecisionPanel: React.FC<AdaptiveDecisionPanelProps> = ({
               </div>
             </div>
 
-            {/* Policy note when rhythmic_cloze is blocked on the recommended strategy */}
+            {/* Policy / R1 note when direct Accept is blocked */}
             {isAcceptBlockedByPolicy && (
               <div className="bg-amber-50 border border-amber-300 rounded-2xl p-3 text-xs text-amber-950 font-bold">
-                ⚠️ لا يمكن قبول الاستراتيجية المقترحة (rhythmic_cloze) مباشرة لأن سياسة هذا السجل تمنعها مع نمط «بصري / بطاقات». يُرجى تعديل التوصية أو تخطيها.
+                {isAcceptBlockedByR1
+                  ? '⚠️ بيانات توصية R1_BREAK_OR_REFUSAL غير متسقة (يجب توفر وقفة الاستراحة calm_break_pause وأن تكون الاستراتيجية null). لا يمكن قبولها مباشرة.'
+                  : rhythmicPolicy.reason === 'unknown_mode'
+                  ? `⚠️ ${rhythmicPolicy.noteAr}`
+                  : '⚠️ لا يمكن قبول الاستراتيجية المقترحة (rhythmic_cloze) مباشرة لأن سياسة هذا السجل تمنعها مع نمط «بصري / بطاقات». يُرجى تعديل التوصية أو تخطيها.'}
               </div>
             )}
 
@@ -485,31 +520,53 @@ export const AdaptiveDecisionPanel: React.FC<AdaptiveDecisionPanelProps> = ({
                   تعديل التوصية قبل اعتمادها (تبقى التوصية الأصلية محفوظة دون تغيير):
                 </div>
 
+                {isBreakRule && (
+                  <div className="bg-amber-100 border-2 border-amber-500 rounded-xl px-3.5 py-2.5 text-xs font-bold text-amber-950">
+                    ⏸️ تنبيه أمان (R1_BREAK_OR_REFUSAL): هذه الحالة تستوجب التوقف المؤقت واحترام رفض الطفل. يظل دعم الاستراحة إلزامياً ولا يُسمح بإضافة دعم خارج التوصية الأصلية أو اختيار أي استراتيجية لغوية.
+                  </div>
+                )}
+
                 {/* UI Support Checkboxes */}
                 <div className="space-y-2">
                   <div className="text-xs font-bold text-[#1D3557]">
-                    الدعم الحسي والواجهة الذي تعتمده المعلمة:
+                    {isBreakRule
+                      ? 'الدعم المسموح في حالة الاستراحة/الرفض (الاستراحة إلزامية، ويمكن إزالة الدعم الثانوي فقط):'
+                      : 'الدعم الحسي والواجهة الذي تعتمده المعلمة:'}
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {UI_SUPPORT_IDS.map((supportId) => {
-                      const checked = draftSupports.includes(supportId);
+                    {modifiableSupportIds.map((supportId) => {
+                      const isMandatoryBreak =
+                        isBreakRule && supportId === 'calm_break_pause';
+                      const checked =
+                        isMandatoryBreak || draftSupports.includes(supportId);
                       return (
                         <label
                           key={supportId}
-                          className={`flex items-start gap-2 p-2.5 rounded-xl border text-xs cursor-pointer calm-transition ${
-                            checked
-                              ? 'bg-white border-[#457B9D] font-bold text-[#1D3557]'
-                              : 'bg-white/70 border-slate-200 text-slate-700'
+                          className={`flex items-start gap-2 p-2.5 rounded-xl border text-xs calm-transition ${
+                            isMandatoryBreak
+                              ? 'bg-amber-50 border-amber-400 font-bold text-amber-950 cursor-not-allowed'
+                              : checked
+                              ? 'bg-white border-[#457B9D] font-bold text-[#1D3557] cursor-pointer'
+                              : 'bg-white/70 border-slate-200 text-slate-700 cursor-pointer'
                           }`}
                         >
                           <input
                             type="checkbox"
                             checked={checked}
-                            disabled={isSaving}
-                            onChange={() => toggleDraftSupport(supportId)}
+                            disabled={isSaving || isMandatoryBreak}
+                            onChange={() =>
+                              toggleDraftSupport(supportId, isBreakRule)
+                            }
                             className="mt-0.5 accent-[#1D3557]"
                           />
-                          <span>{UI_SUPPORT_LABELS_AR[supportId]}</span>
+                          <div className="space-y-0.5">
+                            <div>{UI_SUPPORT_LABELS_AR[supportId]}</div>
+                            {isMandatoryBreak && (
+                              <div className="text-[11px] font-normal text-amber-900">
+                                دعم أساسي إلزامي في قاعدة R1 — لا يمكن إلغاء تحديده.
+                              </div>
+                            )}
+                          </div>
                         </label>
                       );
                     })}
@@ -523,66 +580,74 @@ export const AdaptiveDecisionPanel: React.FC<AdaptiveDecisionPanelProps> = ({
                   </div>
                   <div className="space-y-1.5">
                     <label
-                      className={`flex items-center gap-2 p-2.5 rounded-xl border text-xs cursor-pointer calm-transition ${
-                        draftStrategy === null
+                      className={`flex items-center gap-2 p-2.5 rounded-xl border text-xs calm-transition ${
+                        draftStrategy === null || isBreakRule
                           ? 'bg-white border-[#457B9D] font-bold text-[#1D3557]'
                           : 'bg-white/70 border-slate-200 text-slate-700'
-                      }`}
+                      } ${isBreakRule ? 'cursor-not-allowed' : 'cursor-pointer'}`}
                     >
                       <input
                         type="radio"
                         name={`strategy-${trace.trace_id}`}
-                        checked={draftStrategy === null}
-                        disabled={isSaving}
+                        checked={draftStrategy === null || isBreakRule}
+                        disabled={isSaving || isBreakRule}
                         onChange={() => setDraftStrategy(null)}
                         className="accent-[#1D3557]"
                       />
                       <span>لا توجد استراتيجية لغوية</span>
                     </label>
 
-                    {LINGUISTIC_STRATEGY_IDS.map((strategyId) => {
-                      if (
-                        strategyId === 'rhythmic_cloze' &&
-                        !rhythmicPolicy.allowed
-                      ) {
-                        return null;
-                      }
-                      const checked = draftStrategy === strategyId;
-                      return (
-                        <label
-                          key={strategyId}
-                          className={`flex items-start gap-2 p-2.5 rounded-xl border text-xs cursor-pointer calm-transition ${
-                            checked
-                              ? 'bg-white border-[#457B9D] font-bold text-[#1D3557]'
-                              : 'bg-white/70 border-slate-200 text-slate-700'
-                          }`}
-                        >
-                          <input
-                            type="radio"
-                            name={`strategy-${trace.trace_id}`}
-                            checked={checked}
-                            disabled={isSaving}
-                            onChange={() => setDraftStrategy(strategyId)}
-                            className="mt-0.5 accent-[#1D3557]"
-                          />
-                          <div className="space-y-0.5">
-                            <div>{LINGUISTIC_STRATEGY_LABELS_AR[strategyId]}</div>
-                            {strategyId === 'rhythmic_cloze' &&
-                              rhythmicPolicy.noteAr && (
-                                <div className="text-[11px] font-normal text-sky-900">
-                                  {rhythmicPolicy.noteAr}
-                                </div>
-                              )}
-                          </div>
-                        </label>
-                      );
-                    })}
+                    {!isBreakRule &&
+                      LINGUISTIC_STRATEGY_IDS.map((strategyId) => {
+                        if (
+                          strategyId === 'rhythmic_cloze' &&
+                          !rhythmicPolicy.allowed
+                        ) {
+                          return null;
+                        }
+                        const checked = draftStrategy === strategyId;
+                        return (
+                          <label
+                            key={strategyId}
+                            className={`flex items-start gap-2 p-2.5 rounded-xl border text-xs cursor-pointer calm-transition ${
+                              checked
+                                ? 'bg-white border-[#457B9D] font-bold text-[#1D3557]'
+                                : 'bg-white/70 border-slate-200 text-slate-700'
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              name={`strategy-${trace.trace_id}`}
+                              checked={checked}
+                              disabled={isSaving}
+                              onChange={() => setDraftStrategy(strategyId)}
+                              className="mt-0.5 accent-[#1D3557]"
+                            />
+                            <div className="space-y-0.5">
+                              <div>{LINGUISTIC_STRATEGY_LABELS_AR[strategyId]}</div>
+                              {strategyId === 'rhythmic_cloze' &&
+                                rhythmicPolicy.noteAr && (
+                                  <div className="text-[11px] font-normal text-sky-900">
+                                    {rhythmicPolicy.noteAr}
+                                  </div>
+                                )}
+                            </div>
+                          </label>
+                        );
+                      })}
                   </div>
-                  {!rhythmicPolicy.allowed && rhythmicPolicy.noteAr && (
-                    <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
-                      ملاحظة سياسة: {rhythmicPolicy.noteAr}
+                  {isBreakRule && (
+                    <p className="text-[11px] text-amber-950 bg-amber-50 border border-amber-300 rounded-xl px-3 py-2 font-bold">
+                      تم قفل الاستراتيجية اللغوية على «لا توجد استراتيجية لغوية» لأن قاعدة R1_BREAK_OR_REFUSAL تمنع توليد تعليمات جديدة أو استدعاء Gemini.
                     </p>
                   )}
+                  {!isBreakRule &&
+                    !rhythmicPolicy.allowed &&
+                    rhythmicPolicy.noteAr && (
+                      <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                        ملاحظة سياسة: {rhythmicPolicy.noteAr}
+                      </p>
+                    )}
                 </div>
 
                 {/* Optional Teacher Rationale Note */}
@@ -634,6 +699,11 @@ export const AdaptiveDecisionPanel: React.FC<AdaptiveDecisionPanelProps> = ({
                 <p className="text-xs text-slate-600">
                   سيُحفظ القرار كـ «متخطاة» مع قائمة دعم معتمدة فارغة واستراتيجية لغوية فارغة (null).
                 </p>
+                {isBreakRule && (
+                  <div className="bg-amber-100 border border-amber-400 rounded-xl px-3 py-2 text-xs font-bold text-amber-950">
+                    ⏸️ {R1_SKIP_SAFETY_NOTICE_AR}
+                  </div>
+                )}
                 <div className="space-y-1.5">
                   <label
                     htmlFor={`skip-note-${trace.trace_id}`}
@@ -712,6 +782,12 @@ export const AdaptiveDecisionPanel: React.FC<AdaptiveDecisionPanelProps> = ({
                     {formatSupportLabelsList(trace.applied_ui_supports)} |{' '}
                     {formatStrategyLabel(trace.applied_linguistic_strategy)}
                   </div>
+                  {trace.triggered_rule_id === 'R1_BREAK_OR_REFUSAL' &&
+                    trace.teacher_decision === 'skipped' && (
+                      <div className="bg-amber-50 border border-amber-300 rounded-xl px-3 py-2 text-[11px] font-bold text-amber-950">
+                        ⏸️ {R1_SKIP_SAFETY_NOTICE_AR}
+                      </div>
+                    )}
                 </div>
               );
             })}
