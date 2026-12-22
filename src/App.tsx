@@ -2,7 +2,9 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   ActivityId,
   AdaptiveRuleId,
+  AdaptiveTraceRecord,
   ChildProfile,
+  LinguisticStrategyId,
   ObservationRecord,
   PromptSource,
   ResponseType,
@@ -11,6 +13,7 @@ import {
   SystemEventRecord,
   SystemState,
   TurnRecord,
+  UiSensorySupportId,
   ValidationResult,
   VisualCard,
 } from './types';
@@ -23,22 +26,23 @@ import {
 import { db } from './services/database';
 import { speechService } from './services/speech';
 import {
-  EVIDENCE_KEY_LABELS_AR,
-  LINGUISTIC_STRATEGY_LABELS_AR,
-  UI_SUPPORT_LABELS_AR,
-} from './services/adaptiveEngine';
-import {
   AdaptiveSubmissionResult,
   MISSING_CHILD_ERROR_MESSAGE,
-  PendingRecommendationPreview,
   TeacherLogSubmissionPayload,
   createUniqueRecordId,
   hasValidChildId,
   processTeacherAttemptSubmission,
 } from './services/adaptiveSessionController';
+import {
+  TEACHER_DECISION_LABELS_AR,
+  TeacherDecisionResult,
+  loadPendingAdaptiveTraces,
+  submitTeacherDecision,
+} from './services/teacherDecisionService';
 import { AsmaeAvatar } from './components/AsmaeAvatar';
 import { PecsCardIllustration } from './components/PecsCardIllustration';
 import { ResponseLogModal } from './components/ResponseLogModal';
+import { AdaptiveDecisionPanel } from './components/AdaptiveDecisionPanel';
 import { LogsAndExportView } from './components/LogsAndExportView';
 import { ProfilesAndSettingsView } from './components/ProfilesAndSettingsView';
 import {
@@ -48,9 +52,6 @@ import {
   Eye,
   RotateCcw,
   Gauge,
-  AlertTriangle,
-  Coffee,
-  ClipboardCheck,
 } from 'lucide-react';
 
 type ActiveScreen = 'classroom' | 'children' | 'reports';
@@ -139,11 +140,14 @@ export default function App() {
   const [waitElapsedSec, setWaitElapsedSec] = useState<number>(0);
   const waitIntervalRef = useRef<number | null>(null);
 
-  // Response Logging Modal & Phase 3-A Read-Only Recommendation Preview State
+  // Response Logging Modal & Phase 3-B Persistent Pending Recommendations State
   const [isLogModalOpen, setIsLogModalOpen] = useState<boolean>(false);
   const [modalDefaultResponse, setModalDefaultResponse] = useState<ResponseType>('اختيار صورة');
-  const [pendingRecommendation, setPendingRecommendation] =
-    useState<PendingRecommendationPreview | null>(null);
+  const [pendingTraces, setPendingTraces] = useState<AdaptiveTraceRecord[]>([]);
+  const [recentDecidedTraces, setRecentDecidedTraces] = useState<AdaptiveTraceRecord[]>([]);
+  const [traceWarningsById, setTraceWarningsById] = useState<
+    Record<string, { ruleCode: string; messageAr: string }[]>
+  >({});
 
   // Derived Curriculum Objects
   const currentActivity =
@@ -178,14 +182,16 @@ export default function App() {
       const loadedChildren = await db.getChildren();
       setChildrenList(loadedChildren);
 
-      const [loadedObs, loadedEvts, loadedTurns] = await Promise.all([
+      const [loadedObs, loadedEvts, loadedTurns, loadedPending] = await Promise.all([
         db.getObservations(),
         db.getSystemEvents(),
         db.getTurns(),
+        loadPendingAdaptiveTraces(db),
       ]);
       setObservations(loadedObs);
       setSystemEvents(loadedEvts);
       setTurns(loadedTurns);
+      setPendingTraces(loadedPending);
     })();
 
     return () => {
@@ -193,6 +199,25 @@ export default function App() {
       unsubSpeech();
     };
   }, []);
+
+  // Reload pending recommendations when returning to the classroom screen
+  useEffect(() => {
+    if (activeScreen !== 'classroom') return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const loadedPending = await loadPendingAdaptiveTraces(db);
+        if (!cancelled) {
+          setPendingTraces(loadedPending);
+        }
+      } catch {
+        // Keep current pending list on transient read failure
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeScreen]);
 
   // Silent Reference Wait Counter
   useEffect(() => {
@@ -236,7 +261,6 @@ export default function App() {
     setSelectedCardId(null);
     setWaitElapsedSec(0);
     setCurrentTurnId(createUniqueRecordId('TRN'));
-    setPendingRecommendation(null);
     setStatusToast(null);
 
     if (stp.isClosingStep) {
@@ -530,7 +554,6 @@ export default function App() {
     setPreviousPrompts([currentStep.defaultPrompt]);
     setSimplifyAttemptIndex(0);
     setCurrentTurnId(createUniqueRecordId('TRN'));
-    setPendingRecommendation(null);
     setStatusToast(`الآن دور الطفل: ${target.avatar_symbol} ${target.alias}`);
     if (!isMuted) {
       speechService.speak(`الآنَ دَوْرُ ${target.alias}. ${currentStep.defaultPrompt}`);
@@ -603,22 +626,80 @@ export default function App() {
     if (result.updatedTurns) {
       setTurns(result.updatedTurns);
     }
-    const updatedEvents = await db.getSystemEvents();
+    const [updatedEvents, reloadedPending] = await Promise.all([
+      db.getSystemEvents(),
+      loadPendingAdaptiveTraces(db),
+    ]);
     setSystemEvents(updatedEvents);
+    setPendingTraces(reloadedPending);
+
+    if (result.recommendation.validation.warnings.length > 0) {
+      const traceId = result.trace.trace_id;
+      setTraceWarningsById((prev) => ({
+        ...prev,
+        [traceId]: result.recommendation!.validation.warnings.map((w) => ({
+          ruleCode: w.ruleCode,
+          messageAr: w.messageAr,
+        })),
+      }));
+    }
 
     const childAliasDisplay = result.trace.child_alias;
 
-    setPendingRecommendation({
-      recommendation: result.recommendation,
-      trace: result.trace,
-      objectiveTitle: currentStep.objective.objective_title,
-      childAliasDisplay,
-    });
-
     setCurrentTurnId(createUniqueRecordId('TRN'));
     setStatusToast(
-      `✅ تم حفظ تفاعل (${childAliasDisplay}) وسجل التكيف (AdaptiveTraceRecord) بنجاح! يمكنك مراجعة التوصية أدناه.`
+      `✅ تم حفظ تفاعل (${childAliasDisplay}) وسجل التكيف (AdaptiveTraceRecord) بنجاح! يمكنك مراجعة التوصية وتسجيل قرارك أدناه.`
     );
+
+    return result;
+  };
+
+  // Document Teacher Decision on a Pending Adaptive Trace (Phase 3-B: Decision Only, NO auto-apply or Gemini)
+  const handleSubmitTeacherDecision = async (params: {
+    trace_id: string;
+    decision: 'accepted' | 'modified' | 'skipped';
+    appliedUiSupports?: UiSensorySupportId[];
+    appliedLinguisticStrategy?: LinguisticStrategyId | null;
+    teacherNote?: string;
+    childCommunicationMode?: ChildProfile['communication_mode'] | null;
+  }): Promise<TeacherDecisionResult> => {
+    const result = await submitTeacherDecision(params, db);
+
+    if (!result.ok || !result.updatedTrace) {
+      setStatusToast(
+        result.errorMessage ||
+          'تعذر حفظ قرار المعلمة. بقي السجل معلقاً للمراجعة.'
+      );
+      return result;
+    }
+
+    if (result.pendingTraces) {
+      setPendingTraces(result.pendingTraces);
+    } else {
+      const refreshedPending = await loadPendingAdaptiveTraces(db);
+      setPendingTraces(refreshedPending);
+    }
+
+    if (result.updatedEvents) {
+      setSystemEvents(result.updatedEvents);
+    }
+
+    const decidedTrace = result.updatedTrace;
+    setRecentDecidedTraces((prev) => [
+      decidedTrace,
+      ...prev.filter((t) => t.trace_id !== decidedTrace.trace_id),
+    ]);
+
+    const statusLabel = TEACHER_DECISION_LABELS_AR[decidedTrace.teacher_decision];
+    if (result.eventLogError) {
+      setStatusToast(
+        `⚠️ تم توثيق قرار (${statusLabel}) للسجل ${decidedTrace.trace_id}، لكن تعذر تسجيل حدث التدقيق.`
+      );
+    } else {
+      setStatusToast(
+        `✅ تم توثيق قرار المعلمة (${statusLabel}) للسجل ${decidedTrace.trace_id} مع الاحتفاظ بالتوصية الأصلية دون تغيير.`
+      );
+    }
 
     return result;
   };
@@ -1171,167 +1252,15 @@ export default function App() {
               </div>
             </section>
 
-            {/* 4. READ-ONLY ADAPTIVE RECOMMENDATION REVIEW PANEL (Phase 3-A — NO auto-apply, NO decision buttons yet) */}
-            {pendingRecommendation && (
-              <section
-                aria-label="توصية محرك التكيف للمراجعة"
-                className={`rounded-3xl border-2 p-5 sm:p-6 shadow-xs space-y-4 ${
-                  pendingRecommendation.recommendation.primaryRuleId === 'R1_BREAK_OR_REFUSAL'
-                    ? 'bg-amber-50 border-amber-400'
-                    : 'bg-white border-[#457B9D]'
-                }`}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 pb-3">
-                  <div className="flex items-center gap-2.5">
-                    {pendingRecommendation.recommendation.primaryRuleId === 'R1_BREAK_OR_REFUSAL' ? (
-                      <Coffee className="w-5 h-5 text-amber-800 shrink-0" />
-                    ) : (
-                      <ClipboardCheck className="w-5 h-5 text-[#457B9D] shrink-0" />
-                    )}
-                    <div>
-                      <h2 className="text-base sm:text-lg font-bold text-[#1D3557]">
-                        توصية محرك التكيف التربوي (للمراجعة فقط)
-                      </h2>
-                      <p className="text-xs text-slate-600">
-                        الطفل: {pendingRecommendation.childAliasDisplay} · سجل التتبع:{' '}
-                        <span className="font-mono-num">{pendingRecommendation.trace.trace_id}</span>{' '}
-                        · حالة القرار: قيد الانتظار (pending)
-                      </p>
-                    </div>
-                  </div>
-                  <span className="text-xs font-bold px-3 py-1 rounded-lg bg-[#EBF5FB] text-[#1D3557] border border-[#90CAF9]">
-                    القاعدة المفعّلة: {pendingRecommendation.recommendation.primaryRuleId}
-                  </span>
-                </div>
-
-                {/* Mandatory Teacher Decision Banner */}
-                <div className="bg-[#1D3557] text-white rounded-2xl px-4 py-3 text-xs sm:text-sm font-bold">
-                  هذه توصية من محرك التكيف، وليست قراراً تلقائياً. المعلمة هي صاحبة القرار.
-                </div>
-
-                {/* Highlight Break / Refusal / Exhaustion Gate */}
-                {pendingRecommendation.recommendation.primaryRuleId === 'R1_BREAK_OR_REFUSAL' && (
-                  <div className="bg-amber-100 border-2 border-amber-500 rounded-2xl p-4 text-sm font-bold text-amber-950">
-                    ⏸️ تنبيه الاستراحة والتهدئة: تم رصد طلب استراحة أو رفض للنشاط أو إجهاد حسي — يوصى بالتوقف المؤقت ومنح الطفل المعزز الهادئ دون تقديم تعليمات جديدة أو استدعاء Gemini.
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs sm:text-sm">
-                  {/* Rule & Explanation */}
-                  <div className="bg-[#F7F9F9] border border-slate-200 rounded-2xl p-4 space-y-2">
-                    <div className="font-bold text-[#1D3557]">
-                      القاعدة التربوية: {RULE_LABELS_AR[pendingRecommendation.recommendation.primaryRuleId]}
-                    </div>
-                    {pendingRecommendation.recommendation.secondaryRuleIds.length > 0 && (
-                      <div className="text-xs text-slate-600">
-                        قواعد ثانوية مرافقة:{' '}
-                        {pendingRecommendation.recommendation.secondaryRuleIds
-                          .map((r) => `${r} (${RULE_LABELS_AR[r]})`)
-                          .join(' · ')}
-                      </div>
-                    )}
-                    <p className="text-slate-700 leading-relaxed">
-                      {pendingRecommendation.recommendation.ruleBasedReason}
-                    </p>
-                  </div>
-
-                  {/* Objective & Evidence Summary */}
-                  <div className="bg-[#F7F9F9] border border-slate-200 rounded-2xl p-4 space-y-2">
-                    <div className="font-bold text-[#1D3557]">
-                      حالة الهدف والأدلة ({pendingRecommendation.objectiveTitle}):
-                    </div>
-                    <div className="text-xs font-bold">
-                      النتيجة المعتمدة:{' '}
-                      <span
-                        className={
-                          pendingRecommendation.recommendation.evidenceEvaluation
-                            .effectiveObjectiveAchieved
-                            ? 'text-emerald-800'
-                            : 'text-amber-900'
-                        }
-                      >
-                        {pendingRecommendation.recommendation.evidenceEvaluation
-                          .effectiveObjectiveAchieved
-                          ? 'تحقق الهدف التعليمي'
-                          : 'الهدف لم يكتمل بعد'}
-                      </span>
-                    </div>
-                    {pendingRecommendation.recommendation.evidenceEvaluation.metEvidence.length > 0 && (
-                      <div className="text-xs text-emerald-900">
-                        أدلة مستوفاة:{' '}
-                        {pendingRecommendation.recommendation.evidenceEvaluation.metEvidence
-                          .map((k) => EVIDENCE_KEY_LABELS_AR[k])
-                          .join('، ')}
-                      </div>
-                    )}
-                    {pendingRecommendation.recommendation.evidenceEvaluation.missingEvidence.length >
-                      0 && (
-                      <div className="text-xs text-amber-900">
-                        أدلة ناقصة أو غير ملاحظة:{' '}
-                        {pendingRecommendation.recommendation.evidenceEvaluation.missingEvidence
-                          .map((k) => EVIDENCE_KEY_LABELS_AR[k])
-                          .join('، ')}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Recommended UI / Sensory Supports */}
-                  <div className="bg-[#F7F9F9] border border-slate-200 rounded-2xl p-4 space-y-2">
-                    <div className="font-bold text-[#1D3557]">
-                      تعديلات الواجهة والدعم الحسي المقترحة (غير مفعّلة تلقائياً):
-                    </div>
-                    {pendingRecommendation.recommendation.recommendedUiSupports.length > 0 ? (
-                      <ul className="list-disc pr-5 space-y-1 text-xs text-[#1D3557]">
-                        {pendingRecommendation.recommendation.recommendedUiSupports.map((supId) => (
-                          <li key={supId}>{UI_SUPPORT_LABELS_AR[supId]}</li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p className="text-xs text-slate-600">
-                        لا توجد تعديلات واجهة إضافية مقترحة لهذه المحاولة.
-                      </p>
-                    )}
-                  </div>
-
-                  {/* Recommended Linguistic Strategy */}
-                  <div className="bg-[#F7F9F9] border border-slate-200 rounded-2xl p-4 space-y-2">
-                    <div className="font-bold text-[#1D3557]">
-                      الاستراتيجية اللغوية المقترحة:
-                    </div>
-                    {pendingRecommendation.recommendation.recommendedLinguisticStrategy ? (
-                      <p className="text-xs font-bold text-[#1D3557]">
-                        {
-                          LINGUISTIC_STRATEGY_LABELS_AR[
-                            pendingRecommendation.recommendation.recommendedLinguisticStrategy
-                          ]
-                        }
-                      </p>
-                    ) : (
-                      <p className="text-xs text-slate-600">
-                        لا يُوصى بتوليد أو تعديل الصياغة اللغوية في هذه المحاولة (لا يتم استدعاء Gemini).
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                {/* Validation Warnings (if any, e.g. V6 teacher override note) */}
-                {pendingRecommendation.recommendation.validation.warnings.length > 0 && (
-                  <div className="bg-amber-50 border border-amber-300 rounded-2xl p-3.5 text-xs text-amber-950 space-y-1">
-                    <div className="font-bold flex items-center gap-1.5">
-                      <AlertTriangle className="w-4 h-4 text-amber-700" />
-                      <span>تنبيهات الاتساق المسجلة:</span>
-                    </div>
-                    <ul className="list-disc pr-5 space-y-0.5">
-                      {pendingRecommendation.recommendation.validation.warnings.map((w, idx) => (
-                        <li key={`${w.ruleCode}-${idx}`}>
-                          <strong>[{w.ruleCode}]</strong> {w.messageAr}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </section>
-            )}
+            {/* 4. TEACHER DECISION MANAGEMENT PANEL (Phase 3-B — Persistent pending queue, decision-only) */}
+            <AdaptiveDecisionPanel
+              pendingTraces={pendingTraces}
+              recentDecidedTraces={recentDecidedTraces}
+              childrenList={childrenList}
+              ruleLabelsAr={RULE_LABELS_AR}
+              onSubmitDecision={handleSubmitTeacherDecision}
+              latestWarningsByTraceId={traceWarningsById}
+            />
           </div>
         )}
 
