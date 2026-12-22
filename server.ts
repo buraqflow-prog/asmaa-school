@@ -1,5 +1,4 @@
 import express from 'express';
-import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import dotenv from 'dotenv';
 import { GoogleGenAI } from '@google/genai';
@@ -12,15 +11,15 @@ import {
   INTERACTION_MECHANICS_LABELS,
   stripArabicDiacritics,
   validateOutput,
-} from './src/data/curriculum';
-import {
+} from './src/data/curriculum.ts';
+import type {
   ActivityDefinition,
   ActivityId,
   LanguageLevel,
   LinguisticStrategyId,
   StepDefinition,
   VariationContent,
-} from './src/types';
+} from './src/types.ts';
 
 dotenv.config();
 
@@ -1390,6 +1389,7 @@ async function startServer() {
       console.log(`ASMAE EDU-INCLUSION Server running on http://0.0.0.0:${PORT}`);
     });
   } else {
+    const { createServer: createViteServer } = await import('vite');
     const vitePromise = createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',

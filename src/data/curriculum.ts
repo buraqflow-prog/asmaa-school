@@ -1,10 +1,10 @@
-import {
+import type {
   ActivityDefinition,
   ActivityId,
   LanguageLevel,
   StepDefinition,
   ValidationResult,
-} from '../types';
+} from '../types.ts';
 
 export const FORBIDDEN_WORDS: string[] = [
   'توحد',
