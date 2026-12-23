@@ -24,7 +24,7 @@ import {
   stripArabicDiacritics,
   validateOutput,
 } from './data/curriculum';
-import { db } from './services/database';
+import { db, SUPABASE_ADAPTIVE_MIGRATION_SQL } from './services/database';
 import { speechService } from './services/speech';
 import {
   AdaptiveSubmissionResult,
@@ -160,6 +160,9 @@ export default function App() {
   const [modalDefaultResponse, setModalDefaultResponse] = useState<ResponseType>('اختيار صورة');
   const [pendingTraces, setPendingTraces] = useState<AdaptiveTraceRecord[]>([]);
   const [recentDecidedTraces, setRecentDecidedTraces] = useState<AdaptiveTraceRecord[]>([]);
+  const [adaptiveTraces, setAdaptiveTraces] = useState<AdaptiveTraceRecord[]>([]);
+  const [adaptiveTracesLoading, setAdaptiveTracesLoading] = useState<boolean>(false);
+  const [adaptiveTracesError, setAdaptiveTracesError] = useState<string | null>(null);
   const [traceWarningsById, setTraceWarningsById] = useState<
     Record<string, { ruleCode: string; messageAr: string }[]>
   >({});
@@ -229,6 +232,62 @@ export default function App() {
         // Keep current pending list on transient read failure
       }
     })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeScreen]);
+
+  // Reload all Adaptive Traces when opening the reports screen (with cancellation guard)
+  const reportsLoadIdRef = useRef<number>(0);
+
+  const handleReloadAdaptiveTraces = async () => {
+    const requestId = ++reportsLoadIdRef.current;
+    setAdaptiveTracesLoading(true);
+    setAdaptiveTracesError(null);
+    try {
+      const loaded = await db.getAdaptiveTraces();
+      if (reportsLoadIdRef.current === requestId) {
+        setAdaptiveTraces(loaded);
+      }
+    } catch {
+      if (reportsLoadIdRef.current === requestId) {
+        setAdaptiveTracesError(
+          'تعذر تحميل السجلات التكيفية البحثية حالياً. تحقق من الاتصال أو حاول إعادة المحاولة.'
+        );
+      }
+    } finally {
+      if (reportsLoadIdRef.current === requestId) {
+        setAdaptiveTracesLoading(false);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (activeScreen !== 'reports') return;
+    let cancelled = false;
+    const requestId = ++reportsLoadIdRef.current;
+    setAdaptiveTracesLoading(true);
+    setAdaptiveTracesError(null);
+
+    (async () => {
+      try {
+        const loaded = await db.getAdaptiveTraces();
+        if (!cancelled && reportsLoadIdRef.current === requestId) {
+          setAdaptiveTraces(loaded);
+        }
+      } catch {
+        if (!cancelled && reportsLoadIdRef.current === requestId) {
+          setAdaptiveTracesError(
+            'تعذر تحميل السجلات التكيفية البحثية حالياً. تحقق من الاتصال أو حاول إعادة المحاولة.'
+          );
+        }
+      } finally {
+        if (!cancelled && reportsLoadIdRef.current === requestId) {
+          setAdaptiveTracesLoading(false);
+        }
+      }
+    })();
+
     return () => {
       cancelled = true;
     };
@@ -1322,16 +1381,19 @@ export default function App() {
             onImportBackup={async (json) => {
               const ok = db.importFullBackupJSON(json);
               if (ok) {
-                const [c, o, e, t] = await Promise.all([
+                const [c, o, e, t, traces] = await Promise.all([
                   db.getChildren(),
                   db.getObservations(),
                   db.getSystemEvents(),
                   db.getTurns(),
+                  db.getAdaptiveTraces(),
                 ]);
                 setChildrenList(c);
                 setObservations(o);
                 setSystemEvents(e);
                 setTurns(t);
+                setAdaptiveTraces(traces);
+                setPendingTraces(traces.filter((tr) => tr.teacher_decision === 'pending'));
                 setSavedPolicyConfig(db.getPolicyConfig());
               }
               return ok;
@@ -1369,6 +1431,12 @@ export default function App() {
               observations={observations}
               systemEvents={systemEvents}
               turns={turns}
+              adaptiveTraces={adaptiveTraces}
+              adaptiveTracesLoading={adaptiveTracesLoading}
+              adaptiveTracesError={adaptiveTracesError}
+              onReloadAdaptiveTraces={handleReloadAdaptiveTraces}
+              onExportFullBackupJSON={() => db.exportFullBackupJSON()}
+              supabaseMigrationSql={SUPABASE_ADAPTIVE_MIGRATION_SQL}
               onUpdateObservation={async (id, updates) => {
                 const updated = await db.updateObservation(id, updates);
                 setObservations(updated);
