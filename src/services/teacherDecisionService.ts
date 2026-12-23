@@ -87,6 +87,13 @@ export const RHYTHMIC_CLOZE_UNKNOWN_MODE_MESSAGE =
 export const NON_VERBAL_COMMUNICATION_MODE: ChildProfile['communication_mode'] =
   'بصري / بطاقات';
 
+export const OFFICIAL_COMMUNICATION_MODES: readonly ChildProfile['communication_mode'][] =
+  ['لفظي', 'بصري / بطاقات', 'إشارة + لفظي محدود', 'متنوع'];
+
+const OFFICIAL_COMMUNICATION_MODE_SET = new Set<string>(
+  OFFICIAL_COMMUNICATION_MODES
+);
+
 export interface ResolvedTraceCurriculumLabels {
   activityTitle: string;
   variationLabel: string;
@@ -199,7 +206,7 @@ export function isRhythmicClozeAllowedForTrace(
       ? childCommunicationMode.trim()
       : '';
 
-  if (!normalizedMode) {
+  if (!normalizedMode || !OFFICIAL_COMMUNICATION_MODE_SET.has(normalizedMode)) {
     return {
       allowed: false,
       reason: 'unknown_mode',

@@ -1300,7 +1300,98 @@ async function runTests() {
       }
     );
 
-    console.log(`\nPhase 3-B tests passed: ${passed}/27`);
+    // Case 28 (Final mode validation 1): Non-official communication mode values fail closed with unknown_mode
+    await runCase(
+      'Non-official communication modes ("unknown", "invalid_mode", "") block rhythmic_cloze with unknown_mode',
+      () => {
+        const trace = makePendingTrace({
+          trace_id: 'TRC-MODE-INVALID-HELPER',
+          policy_snapshot: { ...POLICY_ALLOW_CLOZE },
+        });
+
+        for (const badMode of ['unknown', 'invalid_mode', '   ']) {
+          const check = isRhythmicClozeAllowedForTrace(
+            trace,
+            badMode as ChildProfile['communication_mode']
+          );
+          assertCondition(
+            check.allowed === false,
+            `Expected allowed=false for non-official mode "${badMode}"`
+          );
+          assertCondition(
+            check.reason === 'unknown_mode',
+            `Expected reason=unknown_mode for non-official mode "${badMode}"`
+          );
+        }
+      }
+    );
+
+    // Case 29 (Final mode validation 2): Non-official mode saves nothing and logs zero TEACHER_DECISION events
+    await runCase(
+      'Non-official communication mode does not save any decision or log TEACHER_DECISION',
+      async () => {
+        const { database } = createDb();
+        const trace = makePendingTrace({
+          trace_id: 'TRC-MODE-INVALID-SUBMIT',
+          child_id: 'CH-LEGACY-BAD-MODE',
+          child_alias: 'سجل قديم',
+          policy_snapshot: { ...POLICY_ALLOW_CLOZE },
+          recommended_ui_supports: ['visual_target_highlight'],
+          recommended_linguistic_strategy: 'linguistic_modeling',
+        });
+        await database.upsertChild({
+          ...VERBAL_CHILD,
+          child_id: 'CH-LEGACY-BAD-MODE',
+          communication_mode: 'invalid_mode' as ChildProfile['communication_mode'],
+        });
+        await database.insertAdaptiveTrace(trace);
+
+        const res = await submitTeacherDecision(
+          {
+            trace_id: trace.trace_id,
+            decision: 'modified',
+            appliedUiSupports: ['visual_target_highlight'],
+            appliedLinguisticStrategy: 'rhythmic_cloze',
+          },
+          database
+        );
+        assertCondition(
+          res.ok === false,
+          'submitTeacherDecision must reject non-official communication mode'
+        );
+        assertCondition(
+          res.errorCode === 'UNKNOWN_COMMUNICATION_MODE',
+          'errorCode must be UNKNOWN_COMMUNICATION_MODE'
+        );
+
+        const stored = (
+          await database.getAdaptiveTraces({ trace_id: trace.trace_id })
+        )[0];
+        assertCondition(
+          stored.teacher_decision === 'pending',
+          'Trace must remain pending'
+        );
+        assertCondition(
+          stored.applied_ui_supports.length === 0 &&
+            stored.applied_linguistic_strategy === null,
+          'Applied fields must remain unchanged'
+        );
+
+        const decisionEvents = (await database.getSystemEvents()).filter(
+          (e) => e.event_type === 'TEACHER_DECISION'
+        );
+        assertCondition(
+          decisionEvents.length === 0,
+          `Expected 0 TEACHER_DECISION events, got ${decisionEvents.length}`
+        );
+        assertCondition(
+          fetchCallCount === 0,
+          `Expected 0 fetch calls across all 29 tests, got ${fetchCallCount}`
+        );
+      }
+    );
+
+    console.log(`\nPhase 3-B tests passed: ${passed}/29`);
 
     if (samples.before && samples.after && samples.decisionEvent) {
       const before = samples.before;
