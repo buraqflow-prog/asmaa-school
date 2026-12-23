@@ -934,9 +934,9 @@ async function runTests() {
       }
     );
 
-    // 17. Failed backup import must NEVER partially import children, sessions, turns, or observations
+    // 17. Failed backup import must NEVER partially import any stored collection
     await testCase(
-      '17. Failed backup import leaves children, sessions, turns, observations, and policy_config completely unchanged',
+      '17. Failed backup import leaves children, sessions, turns, observations, adaptive_traces, system_events, and policy_config completely unchanged',
       async () => {
         const { database, storage } = createDb();
 
@@ -951,11 +951,21 @@ async function runTests() {
         const existingSessions = [{ session_id: 'SES-KEEP-1' }];
         const existingTurns = [{ turn_id: 'TRN-KEEP-1' }];
         const existingObservations = [{ observation_id: 'OBS-KEEP-1' }];
+        const existingAdaptiveTraces = [{ trace_id: 'TRC-KEEP-1' }];
+        const existingSystemEvents = [{ event_id: 'EVT-KEEP-1' }];
 
         storage.setItem(STORAGE_KEYS.children, JSON.stringify(existingChildren));
         storage.setItem(STORAGE_KEYS.sessions, JSON.stringify(existingSessions));
         storage.setItem(STORAGE_KEYS.turns, JSON.stringify(existingTurns));
         storage.setItem(STORAGE_KEYS.observations, JSON.stringify(existingObservations));
+        storage.setItem(
+          STORAGE_KEYS.adaptive_traces,
+          JSON.stringify(existingAdaptiveTraces)
+        );
+        storage.setItem(
+          STORAGE_KEYS.system_events,
+          JSON.stringify(existingSystemEvents)
+        );
 
         const badBackup = {
           app: 'ASMAE EDU-INCLUSION | أسماء',
@@ -993,6 +1003,16 @@ async function runTests() {
         assertCondition(
           JSON.parse(storage.getItem(STORAGE_KEYS.observations)!)[0].observation_id === 'OBS-KEEP-1',
           'observations must NOT be partially overwritten on failed backup import'
+        );
+        assertCondition(
+          JSON.parse(storage.getItem(STORAGE_KEYS.adaptive_traces)!)[0].trace_id ===
+            'TRC-KEEP-1',
+          'adaptive_traces must NOT be partially overwritten on failed backup import'
+        );
+        assertCondition(
+          JSON.parse(storage.getItem(STORAGE_KEYS.system_events)!)[0].event_id ===
+            'EVT-KEEP-1',
+          'system_events must NOT be partially overwritten on failed backup import'
         );
       }
     );
