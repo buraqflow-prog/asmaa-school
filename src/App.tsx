@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   ActivityId,
+  AdaptivePolicyConfig,
   AdaptiveRuleId,
   AdaptiveTraceRecord,
   ChildProfile,
@@ -39,6 +40,12 @@ import {
   loadPendingAdaptiveTraces,
   submitTeacherDecision,
 } from './services/teacherDecisionService';
+import {
+  AdaptivePolicyDraft,
+  buildSessionPolicyFields,
+  clonePolicySnapshot,
+  validateAdaptivePolicyInput,
+} from './services/policySettingsService';
 import { AsmaeAvatar } from './components/AsmaeAvatar';
 import { PecsCardIllustration } from './components/PecsCardIllustration';
 import { ResponseLogModal } from './components/ResponseLogModal';
@@ -117,6 +124,14 @@ export default function App() {
   const [currentTurnIndex, setCurrentTurnIndex] = useState<number>(0);
   const [currentSessionId, setCurrentSessionId] = useState<string>(`SES-${Date.now().toString().slice(-5)}`);
   const [currentTurnId, setCurrentTurnId] = useState<string>(`TRN-${Date.now().toString().slice(-5)}`);
+
+  // Adaptive Policy Settings (Phase 3-C): saved global policy vs frozen active session snapshot
+  const [savedPolicyConfig, setSavedPolicyConfig] = useState<AdaptivePolicyConfig>(() =>
+    db.getPolicyConfig()
+  );
+  const [activeSessionPolicy, setActiveSessionPolicy] = useState<AdaptivePolicyConfig>(() =>
+    clonePolicySnapshot(db.getPolicyConfig())
+  );
 
   // Current Prompt, Anti-Repetition History (`previousPrompts`), Dynamic Scientific Rationale, and Card Selection
   const [currentPromptText, setCurrentPromptText] = useState<string>(
@@ -291,6 +306,10 @@ export default function App() {
 
     applyStepDefaults(activityId, defaultVar, 0, true);
 
+    const sessionPolicy = clonePolicySnapshot(db.getPolicyConfig());
+    const sessionPolicyFields = buildSessionPolicyFields(sessionPolicy);
+    setActiveSessionPolicy(sessionPolicyFields.policy_snapshot);
+
     const newSession: SessionRecord = {
       session_id: newSessionId,
       activity_id: activityId,
@@ -298,6 +317,8 @@ export default function App() {
       participating_children: childrenList.map((c) => c.child_id),
       status: 'active',
       started_at: new Date().toISOString(),
+      policy_version: sessionPolicyFields.policy_version,
+      policy_snapshot: sessionPolicyFields.policy_snapshot,
     };
     await db.saveSession(newSession);
 
@@ -611,6 +632,7 @@ export default function App() {
       linguisticChangeNote: null,
       waitElapsedSec,
       selectedCardLabel: selectedCardObj?.label || null,
+      policyConfig: activeSessionPolicy,
     });
 
     if (!result.saved || !result.trace || !result.recommendation) {
@@ -1268,6 +1290,26 @@ export default function App() {
         {activeScreen === 'children' && (
           <ProfilesAndSettingsView
             childrenList={childrenList}
+            policyConfig={savedPolicyConfig}
+            activeSessionPolicyVersion={activeSessionPolicy.policy_version}
+            onSavePolicyConfig={(draft: AdaptivePolicyDraft) => {
+              const validation = validateAdaptivePolicyInput(
+                draft as unknown as Record<string, unknown>
+              );
+              if (!validation.valid || !validation.sanitized) {
+                return {
+                  ok: false,
+                  error: validation.errors.join(' '),
+                };
+              }
+              const saved = db.savePolicyConfig({
+                ...validation.sanitized,
+                updated_at: new Date().toISOString(),
+              });
+              setSavedPolicyConfig(saved);
+              // Intentionally do NOT mutate `activeSessionPolicy`: the ongoing session keeps its snapshot.
+              return { ok: true, saved };
+            }}
             onSaveChild={async (child) => {
               const updated = await db.upsertChild(child);
               setChildrenList(updated);
@@ -1290,6 +1332,7 @@ export default function App() {
                 setObservations(o);
                 setSystemEvents(e);
                 setTurns(t);
+                setSavedPolicyConfig(db.getPolicyConfig());
               }
               return ok;
             }}

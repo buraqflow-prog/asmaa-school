@@ -1,5 +1,6 @@
 import {
   ActivityId,
+  AdaptivePolicyConfig,
   AdaptiveRecommendation,
   AdaptiveTraceRecord,
   AttemptEvaluationInput,
@@ -46,6 +47,7 @@ export interface AdaptiveSubmissionContext {
   linguisticChangeNote: string | null;
   waitElapsedSec: number;
   selectedCardLabel?: string | null;
+  policyConfig?: AdaptivePolicyConfig;
 }
 
 export const MISSING_CHILD_ERROR_MESSAGE =
@@ -116,8 +118,8 @@ export function mergeDeduplicatedObjectiveHistory(
 }
 
 /**
- * Phase 3-A Pipeline:
- * 1. Reads active policy via `db.getPolicyConfig()`
+ * Phase 3-A/3-C Pipeline:
+ * 1. Uses session-frozen `context.policyConfig` if provided; otherwise falls back to `db.getPolicyConfig()`
  * 2. Retrieves previous child+objective history via `db.getAdaptiveTracesByObjective()` and `db.getTurns()`
  *    (deduplicated by `turn_id`)
  * 3. Evaluates consistency (V1..V6) and generates a deterministic `AdaptiveRecommendation`
@@ -152,7 +154,9 @@ export async function processTeacherAttemptSubmission(
   const childId = child.child_id.trim();
   const childAliasDisplay = `${child.avatar_symbol} ${child.alias}`;
 
-  const policyConfig = database.getPolicyConfig();
+  const policyConfig: AdaptivePolicyConfig = context.policyConfig
+    ? { ...context.policyConfig }
+    : database.getPolicyConfig();
   const objectiveDef = context.step.objective;
 
   const childForEngine = {

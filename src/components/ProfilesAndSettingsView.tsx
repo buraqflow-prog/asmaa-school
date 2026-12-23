@@ -1,6 +1,24 @@
-import React, { useState } from 'react';
-import { ChildProfile, LanguageLevel, ValidationResult } from '../types';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AdaptivePolicyConfig,
+  ChildProfile,
+  LanguageLevel,
+  ValidationResult,
+} from '../types';
 import { FORBIDDEN_WORDS, validateOutput } from '../data/curriculum';
+import {
+  computePolicyVersion,
+  DEFAULT_ADAPTIVE_POLICY,
+} from '../services/adaptiveEngine';
+import {
+  AdaptivePolicyDraft,
+  MAX_SLOW_PLAYBACK_RATE,
+  MIN_SLOW_PLAYBACK_RATE,
+  REPEAT_SPEECH_STRATEGY_OPTIONS,
+  getDefaultPolicyDraft,
+  toPolicyDraft,
+  validateAdaptivePolicyInput,
+} from '../services/policySettingsService';
 import {
   ASMAE_VOICE_OPTIONS,
   DEFAULT_VOICE_ID,
@@ -19,7 +37,16 @@ import {
   ChevronDown,
   ChevronUp,
   Volume2,
+  SlidersHorizontal,
+  RotateCcw,
+  AlertTriangle,
 } from 'lucide-react';
+
+export interface SavePolicyResponse {
+  ok: boolean;
+  saved?: AdaptivePolicyConfig;
+  error?: string;
+}
 
 interface ProfilesAndSettingsViewProps {
   childrenList: ChildProfile[];
@@ -28,6 +55,11 @@ interface ProfilesAndSettingsViewProps {
   onExportBackup: () => string;
   onImportBackup: (json: string) => Promise<boolean>;
   onLogSafetyTest: (sampleText: string, result: ValidationResult) => Promise<void>;
+  policyConfig: AdaptivePolicyConfig;
+  onSavePolicyConfig: (
+    draft: AdaptivePolicyDraft
+  ) => SavePolicyResponse | Promise<SavePolicyResponse>;
+  activeSessionPolicyVersion?: string;
 }
 
 const AVATAR_SYMBOLS = ['🌟', '🌿', '🌊', '☀️', '🦋', '🍀', '🌙', '🌈'];
@@ -60,6 +92,9 @@ export const ProfilesAndSettingsView: React.FC<ProfilesAndSettingsViewProps> = (
   onExportBackup,
   onImportBackup,
   onLogSafetyTest,
+  policyConfig,
+  onSavePolicyConfig,
+  activeSessionPolicyVersion,
 }) => {
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingChildId, setEditingChildId] = useState<string | null>(null);
@@ -70,6 +105,91 @@ export const ProfilesAndSettingsView: React.FC<ProfilesAndSettingsViewProps> = (
   const [langLevel, setLangLevel] = useState<LanguageLevel>(1);
   const [waitTime, setWaitTime] = useState<number>(10);
   const [sensoryNotes, setSensoryNotes] = useState('');
+
+  // Adaptive Policy Settings Draft State (Phase 3-C)
+  const [policyDraft, setPolicyDraft] = useState<AdaptivePolicyDraft>(() =>
+    toPolicyDraft(policyConfig)
+  );
+  const [policySaveFeedback, setPolicySaveFeedback] = useState<{
+    type: 'success' | 'error' | 'info';
+    message: string;
+  } | null>(null);
+  const [isSavingPolicy, setIsSavingPolicy] = useState(false);
+
+  useEffect(() => {
+    setPolicyDraft(toPolicyDraft(policyConfig));
+  }, [policyConfig]);
+
+  const draftValidation = useMemo(
+    () =>
+      validateAdaptivePolicyInput(
+        policyDraft as unknown as Record<string, unknown>
+      ),
+    [policyDraft]
+  );
+
+  const previewPolicyVersion = useMemo(() => {
+    if (!draftValidation.valid || !draftValidation.sanitized) {
+      return null;
+    }
+    return computePolicyVersion(draftValidation.sanitized);
+  }, [draftValidation]);
+
+  const hasUnsavedPolicyChanges = useMemo(() => {
+    if (!previewPolicyVersion) return true;
+    return previewPolicyVersion !== policyConfig.policy_version;
+  }, [previewPolicyVersion, policyConfig.policy_version]);
+
+  const handleSavePolicySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSavingPolicy) return;
+
+    const validation = validateAdaptivePolicyInput(
+      policyDraft as unknown as Record<string, unknown>
+    );
+    if (!validation.valid || !validation.sanitized) {
+      setPolicySaveFeedback({
+        type: 'error',
+        message: validation.errors.join(' '),
+      });
+      return;
+    }
+
+    setIsSavingPolicy(true);
+    try {
+      const response = await onSavePolicyConfig(validation.sanitized);
+      if (!response.ok || !response.saved) {
+        setPolicySaveFeedback({
+          type: 'error',
+          message:
+            response.error ||
+            'تعذر حفظ إعدادات السياسة التربوية. يرجى التحقق من القيم وإعادة المحاولة.',
+        });
+        return;
+      }
+
+      setPolicyDraft(toPolicyDraft(response.saved));
+      setPolicySaveFeedback({
+        type: 'success',
+        message: `تم حفظ إعدادات السياسة التربوية بنجاح (معرف النسخة: ${response.saved.policy_version}). ستدخل التعديلات حيز التطبيق عند بدء جلسة جديدة فقط.`,
+      });
+    } catch {
+      setPolicySaveFeedback({
+        type: 'error',
+        message: 'حدث خطأ غير متوقع أثناء حفظ إعدادات السياسة التربوية.',
+      });
+    } finally {
+      setIsSavingPolicy(false);
+    }
+  };
+
+  const handleRestoreDefaultPolicy = () => {
+    setPolicyDraft(getDefaultPolicyDraft());
+    setPolicySaveFeedback({
+      type: 'info',
+      message: `تمت استعادة القيم الافتراضية (${DEFAULT_ADAPTIVE_POLICY.policy_version}) في النموذج. اضغطي على «حفظ إعدادات السياسة» لاعتمادها للجلسات القادمة.`,
+    });
+  };
 
   // ElevenLabs Voice Selection State
   const [selectedVoiceId, setSelectedVoiceId] = useState<string>(() => {
@@ -476,6 +596,344 @@ export const ProfilesAndSettingsView: React.FC<ProfilesAndSettingsViewProps> = (
           })}
         </div>
       </div>
+
+      {/* Adaptive Policy Settings Section (Phase 3-C) */}
+      <section
+        aria-label="إعدادات السياسة التربوية — Adaptive Policy Settings"
+        className="bg-white rounded-2xl border-2 border-[#457B9D]/40 p-6 space-y-5 shadow-xs"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-slate-100 pb-4">
+          <div className="space-y-1">
+            <h2 className="text-lg font-bold text-[#1D3557] flex items-center gap-2">
+              <SlidersHorizontal className="w-5 h-5 text-[#457B9D] shrink-0" />
+              <span>إعدادات السياسة التربوية — Adaptive Policy Settings</span>
+            </h2>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              تتحكم هذه القيم في توصيات محرك التكيف الحتمي للجلسات القادمة دون استدعاء Gemini ودون تعديل أي توصيات أو سجلات سابقة.
+            </p>
+          </div>
+
+          <div className="flex flex-col items-start sm:items-end gap-1.5 text-xs shrink-0">
+            <div className="px-3 py-1 rounded-lg bg-[#EBF5FB] border border-[#90CAF9] text-[#1D3557] font-bold">
+              النسخة المحفوظة:{' '}
+              <span className="font-mono-num">{policyConfig.policy_version}</span>
+            </div>
+            {previewPolicyVersion && (
+              <div
+                className={`px-3 py-1 rounded-lg border font-bold ${
+                  hasUnsavedPolicyChanges
+                    ? 'bg-amber-50 border-amber-300 text-amber-950'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                }`}
+              >
+                {hasUnsavedPolicyChanges ? 'النسخة المتوقعة بعد الحفظ: ' : 'النسخة الحالية مطابقة: '}
+                <span className="font-mono-num">{previewPolicyVersion}</span>
+              </div>
+            )}
+            {activeSessionPolicyVersion && (
+              <div className="px-3 py-1 rounded-lg bg-[#F7F9F9] border border-slate-200 text-slate-700 font-semibold">
+                نسخة الجلسة النشطة:{' '}
+                <span className="font-mono-num">{activeSessionPolicyVersion}</span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Notice: Changes apply to NEW sessions only */}
+        <div className="bg-amber-50 border border-amber-300 rounded-xl px-4 py-3 text-xs text-amber-950 font-bold flex items-start gap-2">
+          <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+          <span>
+            التعديلات الجديدة ستدخل حيز التطبيق عند بدء جلسة جديدة فقط؛ تحتفظ الجلسة الحالية بنسخة السياسة التي بدأت بها لضمان سلامة التوثيق البحثي.
+          </span>
+        </div>
+
+        <form onSubmit={handleSavePolicySubmit} className="space-y-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* 1. autoMatchInitialPromptToLanguageLevel */}
+            <label className="flex items-start justify-between gap-3 p-4 rounded-xl border border-slate-200 bg-[#F7F9F9] cursor-pointer">
+              <div className="space-y-1">
+                <div className="text-sm font-bold text-[#1D3557]">
+                  مطابقة التعليمة الافتتاحية للمستوى اللغوي
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  اختيار التعليمة الافتتاحية المناسبة للمستوى اللغوي للطفل (1 أو 2 أو 3).
+                </p>
+                <div className="text-[11px] text-slate-400 font-mono-num">
+                  autoMatchInitialPromptToLanguageLevel
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={policyDraft.autoMatchInitialPromptToLanguageLevel}
+                onChange={(e) =>
+                  setPolicyDraft((prev) => ({
+                    ...prev,
+                    autoMatchInitialPromptToLanguageLevel: e.target.checked,
+                  }))
+                }
+                className="w-5 h-5 mt-0.5 accent-[#1D3557] shrink-0"
+              />
+            </label>
+
+            {/* 3. enablePromptFadingAfterHumanHelp */}
+            <label className="flex items-start justify-between gap-3 p-4 rounded-xl border border-slate-200 bg-[#F7F9F9] cursor-pointer">
+              <div className="space-y-1">
+                <div className="text-sm font-bold text-[#1D3557]">
+                  تخفيف المساعدة بعد تحقق الهدف بمساعدة بشرية
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  اقتراح تخفيف المساعدة تدريجياً (Prompt Fading) في المحاولة التالية بعد نجاح الطفل بمساعدة بشرية.
+                </p>
+                <div className="text-[11px] text-slate-400 font-mono-num">
+                  enablePromptFadingAfterHumanHelp
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={policyDraft.enablePromptFadingAfterHumanHelp}
+                onChange={(e) =>
+                  setPolicyDraft((prev) => ({
+                    ...prev,
+                    enablePromptFadingAfterHumanHelp: e.target.checked,
+                  }))
+                }
+                className="w-5 h-5 mt-0.5 accent-[#1D3557] shrink-0"
+              />
+            </label>
+
+            {/* 2. maxNoResponseAttemptsBeforeDelegate */}
+            <div className="p-4 rounded-xl border border-slate-200 bg-[#F7F9F9] space-y-2">
+              <label
+                htmlFor="policy-max-no-response"
+                className="block text-sm font-bold text-[#1D3557]"
+              >
+                عدد محاولات عدم الاستجابة قبل اقتراح تدخل المعلم
+              </label>
+              <select
+                id="policy-max-no-response"
+                value={policyDraft.maxNoResponseAttemptsBeforeDelegate}
+                onChange={(e) =>
+                  setPolicyDraft((prev) => ({
+                    ...prev,
+                    maxNoResponseAttemptsBeforeDelegate: Number(e.target.value),
+                  }))
+                }
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-bold text-[#1D3557]"
+              >
+                {[1, 2, 3, 4].map((count) => (
+                  <option key={count} value={count}>
+                    {count} {count === 1 ? 'محاولة' : count === 2 ? 'محاولتان' : 'محاولات'}
+                  </option>
+                ))}
+              </select>
+              <div className="text-[11px] text-slate-400 font-mono-num">
+                maxNoResponseAttemptsBeforeDelegate (1..4)
+              </div>
+            </div>
+
+            {/* 4. defaultLinguisticStrategyForRepeatSpeech */}
+            <div className="p-4 rounded-xl border border-slate-200 bg-[#F7F9F9] space-y-2">
+              <label
+                htmlFor="policy-repeat-strategy"
+                className="block text-sm font-bold text-[#1D3557]"
+              >
+                الاستراتيجية اللغوية الافتراضية عند تكرار اللفظ (المصاداة)
+              </label>
+              <select
+                id="policy-repeat-strategy"
+                value={policyDraft.defaultLinguisticStrategyForRepeatSpeech}
+                onChange={(e) =>
+                  setPolicyDraft((prev) => ({
+                    ...prev,
+                    defaultLinguisticStrategyForRepeatSpeech: e.target
+                      .value as AdaptivePolicyDraft['defaultLinguisticStrategyForRepeatSpeech'],
+                  }))
+                }
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-bold text-[#1D3557]"
+              >
+                {REPEAT_SPEECH_STRATEGY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <p className="text-[11px] text-slate-500">
+                تقتصر القائمة على الاستراتيجيات الثلاث المعتمدة فقط (لا تتضمن rhythmic_cloze).
+              </p>
+              <div className="text-[11px] text-slate-400 font-mono-num">
+                defaultLinguisticStrategyForRepeatSpeech
+              </div>
+            </div>
+
+            {/* 5. allowRhythmicClozeForNonVerbal */}
+            <label className="flex items-start justify-between gap-3 p-4 rounded-xl border border-amber-200 bg-amber-50/50 cursor-pointer md:col-span-2">
+              <div className="space-y-1">
+                <div className="text-sm font-bold text-[#1D3557]">
+                  السماح باستراتيجية الإكمال اللفظي الموجه (rhythmic_cloze) للنمط «بصري / بطاقات»
+                </div>
+                <p className="text-xs text-slate-700 leading-relaxed">
+                  تفعيل هذا الخيار يسمح بها فقط كخيار غير إلزامي وفق السياسة، ولا يلغي التحقق من نمط التواصل الرسمي أو قواعد السلامة الموجودة في خدمة قرار المعلمة (Teacher Decision Service).
+                </p>
+                <div className="text-[11px] text-slate-500 font-mono-num">
+                  allowRhythmicClozeForNonVerbal
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={policyDraft.allowRhythmicClozeForNonVerbal}
+                onChange={(e) =>
+                  setPolicyDraft((prev) => ({
+                    ...prev,
+                    allowRhythmicClozeForNonVerbal: e.target.checked,
+                  }))
+                }
+                className="w-5 h-5 mt-0.5 accent-[#1D3557] shrink-0"
+              />
+            </label>
+
+            {/* 6. recommendTwoCardReductionOnVisualDistraction */}
+            <label className="flex items-start justify-between gap-3 p-4 rounded-xl border border-slate-200 bg-[#F7F9F9] cursor-pointer">
+              <div className="space-y-1">
+                <div className="text-sm font-bold text-[#1D3557]">
+                  اقتراح تقليص البطاقات إلى بطاقتين عند التشتت البصري
+                </div>
+                <div className="text-[11px] text-slate-400 font-mono-num">
+                  recommendTwoCardReductionOnVisualDistraction
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={policyDraft.recommendTwoCardReductionOnVisualDistraction}
+                onChange={(e) =>
+                  setPolicyDraft((prev) => ({
+                    ...prev,
+                    recommendTwoCardReductionOnVisualDistraction: e.target.checked,
+                  }))
+                }
+                className="w-5 h-5 mt-0.5 accent-[#1D3557] shrink-0"
+              />
+            </label>
+
+            {/* 7. recommendAudioSlowdownOnSoundSensitivity */}
+            <label className="flex items-start justify-between gap-3 p-4 rounded-xl border border-slate-200 bg-[#F7F9F9] cursor-pointer">
+              <div className="space-y-1">
+                <div className="text-sm font-bold text-[#1D3557]">
+                  اقتراح تخفيض سرعة الصوت عند الحساسية السمعية
+                </div>
+                <div className="text-[11px] text-slate-400 font-mono-num">
+                  recommendAudioSlowdownOnSoundSensitivity
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={policyDraft.recommendAudioSlowdownOnSoundSensitivity}
+                onChange={(e) =>
+                  setPolicyDraft((prev) => ({
+                    ...prev,
+                    recommendAudioSlowdownOnSoundSensitivity: e.target.checked,
+                  }))
+                }
+                className="w-5 h-5 mt-0.5 accent-[#1D3557] shrink-0"
+              />
+            </label>
+
+            {/* 8. recommendedSlowPlaybackRate */}
+            <div className="p-4 rounded-xl border border-slate-200 bg-[#F7F9F9] space-y-2 md:col-span-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label
+                  htmlFor="policy-slow-playback-rate"
+                  className="text-sm font-bold text-[#1D3557]"
+                >
+                  سرعة الصوت البطيئة المقترحة (لا تُطبّق تلقائياً على الصوت الحالي)
+                </label>
+                <span className="text-sm font-bold font-mono-num px-3 py-1 rounded-lg bg-white border border-slate-300 text-[#1D3557]">
+                  {Number(policyDraft.recommendedSlowPlaybackRate).toFixed(2)}x
+                </span>
+              </div>
+              <div className="flex items-center gap-3">
+                <span className="text-xs text-slate-500 font-mono-num whitespace-nowrap">
+                  {MIN_SLOW_PLAYBACK_RATE.toFixed(2)}x
+                </span>
+                <input
+                  id="policy-slow-playback-rate"
+                  type="range"
+                  min={MIN_SLOW_PLAYBACK_RATE.toFixed(2)}
+                  max={MAX_SLOW_PLAYBACK_RATE.toFixed(2)}
+                  step="0.01"
+                  value={policyDraft.recommendedSlowPlaybackRate}
+                  onChange={(e) =>
+                    setPolicyDraft((prev) => ({
+                      ...prev,
+                      recommendedSlowPlaybackRate: Number(
+                        parseFloat(e.target.value).toFixed(2)
+                      ),
+                    }))
+                  }
+                  className="flex-1 accent-[#1D3557] cursor-pointer"
+                />
+                <span className="text-xs text-slate-500 font-mono-num whitespace-nowrap">
+                  {MAX_SLOW_PLAYBACK_RATE.toFixed(2)}x
+                </span>
+              </div>
+              <div className="text-[11px] text-slate-400 font-mono-num">
+                recommendedSlowPlaybackRate (0.70 .. 1.00)
+              </div>
+            </div>
+          </div>
+
+          {!draftValidation.valid && (
+            <div
+              role="alert"
+              className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-xs font-bold text-red-900"
+            >
+              {draftValidation.errors.join(' ')}
+            </div>
+          )}
+
+          {policySaveFeedback && (
+            <div
+              role="status"
+              className={`rounded-xl border px-4 py-3 text-xs font-bold flex items-start gap-2 ${
+                policySaveFeedback.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                  : policySaveFeedback.type === 'error'
+                  ? 'bg-red-50 border-red-300 text-red-900'
+                  : 'bg-[#EBF5FB] border-[#90CAF9] text-[#1D3557]'
+              }`}
+            >
+              {policySaveFeedback.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+              ) : policySaveFeedback.type === 'error' ? (
+                <ShieldAlert className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
+              ) : (
+                <RotateCcw className="w-4 h-4 text-[#457B9D] shrink-0 mt-0.5" />
+              )}
+              <span>{policySaveFeedback.message}</span>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={handleRestoreDefaultPolicy}
+              disabled={isSavingPolicy}
+              className="py-2.5 px-4 rounded-xl border border-slate-300 bg-white text-sm font-bold text-[#1D3557] hover:bg-slate-50 disabled:opacity-50 flex items-center gap-2 calm-transition"
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>استعادة الإعدادات الافتراضية</span>
+            </button>
+
+            <button
+              type="submit"
+              disabled={isSavingPolicy || !draftValidation.valid}
+              className="py-2.5 px-6 rounded-xl bg-[#1D3557] text-white text-sm font-bold hover:bg-[#1D3557]/90 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 calm-transition"
+            >
+              <Save className="w-4 h-4" />
+              <span>{isSavingPolicy ? 'جاري الحفظ...' : 'حفظ إعدادات السياسة'}</span>
+            </button>
+          </div>
+        </form>
+      </section>
 
       {/* Collapsible Advanced Tools (Safety Filter Tester + JSON Backup) */}
       <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
