@@ -299,7 +299,8 @@ export const LogsAndExportView: React.FC<LogsAndExportViewProps> = ({
           <button
             type="button"
             onClick={handleExportAdaptiveTracesCSV}
-            className="py-3 px-5 rounded-xl bg-[#1D3557] text-white text-sm font-bold hover:bg-[#1D3557]/90 flex items-center gap-2 shadow-xs calm-transition whitespace-nowrap shrink-0"
+            disabled={adaptiveTracesLoading}
+            className="py-3 px-5 rounded-xl bg-[#1D3557] text-white text-sm font-bold hover:bg-[#1D3557]/90 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-[#1D3557] flex items-center gap-2 shadow-xs calm-transition whitespace-nowrap shrink-0"
           >
             <Download className="w-4 h-4" />
             <span>تصدير السجلات التكيفية CSV</span>
@@ -308,12 +309,22 @@ export const LogsAndExportView: React.FC<LogsAndExportViewProps> = ({
           <button
             type="button"
             onClick={handleDownloadFullBackupJSON}
-            className="py-3 px-5 rounded-xl bg-[#457B9D] text-white text-sm font-bold hover:bg-[#457B9D]/90 flex items-center gap-2 shadow-xs calm-transition whitespace-nowrap shrink-0"
+            disabled={adaptiveTracesLoading}
+            className="py-3 px-5 rounded-xl bg-[#457B9D] text-white text-sm font-bold hover:bg-[#457B9D]/90 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-[#457B9D] flex items-center gap-2 shadow-xs calm-transition whitespace-nowrap shrink-0"
           >
             <FileJson className="w-4 h-4" />
             <span>تحميل نسخة احتياطية كاملة JSON</span>
           </button>
         </div>
+
+        {adaptiveTracesLoading && (
+          <p
+            role="status"
+            className="text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-200 px-3.5 py-2 rounded-xl"
+          >
+            التصدير والنسخ الاحتياطي متاحان بعد اكتمال تحميل السجلات التكيفية لضمان عدم تصدير بيانات ناقصة.
+          </p>
+        )}
 
         {exportFeedback && (
           <div
@@ -520,7 +531,7 @@ export const LogsAndExportView: React.FC<LogsAndExportViewProps> = ({
                 سجلات AdaptiveTraceRecord البحثية (للقراءة والتصدير فقط)
               </h2>
               <p className="text-xs text-slate-600 mt-0.5">
-                تعرض جميع الحقول التقنية والتشخيصية الكاملة لكل محاولة دون تعديل أو حذف للحفاظ على سلامة السجل البحثي.
+                تعرض جميع الحقول التقنية والتربوية والبحثية الكاملة لكل محاولة دون تعديل أو حذف للحفاظ على سلامة السجل البحثي.
               </p>
             </div>
             {onReloadAdaptiveTraces && (

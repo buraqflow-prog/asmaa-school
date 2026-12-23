@@ -512,6 +512,25 @@ async function runTests() {
           !src.includes('deleteAdaptiveTrace') && !src.includes('updateAdaptiveTrace'),
           'LogsAndExportView.tsx must remain read-only for Adaptive Traces'
         );
+
+        // Verify CSV & JSON export buttons are disabled while adaptiveTracesLoading
+        assertCondition(
+          /onClick=\{handleExportAdaptiveTracesCSV\}\s+disabled=\{adaptiveTracesLoading\}/.test(
+            src
+          ),
+          'CSV export button must have disabled={adaptiveTracesLoading}'
+        );
+        assertCondition(
+          /onClick=\{handleDownloadFullBackupJSON\}\s+disabled=\{adaptiveTracesLoading\}/.test(
+            src
+          ),
+          'JSON backup export button must have disabled={adaptiveTracesLoading}'
+        );
+        assertCondition(
+          src.includes('الحقول التقنية والتربوية والبحثية الكاملة') &&
+            !src.includes('والتشخيصية'),
+          'LogsAndExportView.tsx must use pedagogical/research phrasing instead of diagnostic wording'
+        );
       }
     );
 
