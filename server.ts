@@ -931,11 +931,15 @@ export function selectStrategyAlignedFallbackPrompt(
   };
 }
 
+export const PRIMARY_SIMPLIFY_MODEL = 'gemini-3.8-flash';
+
 /**
  * Executes the v2.2 Constrained Linguistic Formulation via Gemini.
- * - Executes ONLY the strategy provided by the Adaptive Engine (`req.linguisticStrategy`).
+ * - Executes ONLY the strategy provided by the Adaptive Engine / deterministic selector (`req.linguisticStrategy`).
  * - Never selects a strategy by `attemptIndex`.
+ * - Calls `PRIMARY_SIMPLIFY_MODEL` (`gemini-3.8-flash`) strictly ONCE per request (no sequential multi-model fallback or same-model retry).
  * - Validates output through `verifyConstrainedCandidateOutput` (`validateOutput` + duplicate check + card/mode check).
+ * - Falls back directly to `selectStrategyAlignedFallbackPrompt(req)` on any error, invalid response, or rejected output.
  */
 export async function generateRuleCheckedSimplifiedPrompt(
   req: ConstrainedSimplifyRequest
@@ -990,82 +994,55 @@ ${forbiddenPreviousList}
   "linguisticChangeNote": "وصف تقني مختصر في سطر واحد يوضح التعديل اللغوي المنفذ (مثل: اختصار التعليمة إلى فعل مباشر واسم البطاقة)"
 }`;
 
-  const modelsToTry = [
-    'gemini-3.8-flash',
-    'gemini-flash-latest',
-    'gemini-3.1-flash-lite-preview',
-  ];
+  try {
+    const response = await ai.models.generateContent({
+      model: PRIMARY_SIMPLIFY_MODEL,
+      contents: userTaskPrompt,
+      config: {
+        systemInstruction: CONSTRAINED_FORMULATION_SYSTEM_INSTRUCTION,
+        temperature: 0.4,
+      },
+    });
 
-  for (const modelName of modelsToTry) {
-    try {
-      let response;
-      try {
-        response = await ai.models.generateContent({
-          model: modelName,
-          contents: userTaskPrompt,
-          config: {
-            systemInstruction: CONSTRAINED_FORMULATION_SYSTEM_INSTRUCTION,
-            temperature: 0.4,
-          },
-        });
-      } catch (innerErr: unknown) {
-        const msg = innerErr instanceof Error ? innerErr.message : String(innerErr);
-        if (
-          msg.includes('Developer instruction') ||
-          msg.includes('systemInstruction')
-        ) {
-          response = await ai.models.generateContent({
-            model: modelName,
-            contents: `${CONSTRAINED_FORMULATION_SYSTEM_INSTRUCTION}\n\n${userTaskPrompt}`,
-            config: {
-              temperature: 0.4,
-            },
-          });
-        } else {
-          throw innerErr;
-        }
-      }
-
-      const rawText = (response.text || '').trim();
-      if (!rawText) continue;
-
-      const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-      if (!jsonMatch) continue;
-
-      let parsedObj: Record<string, unknown>;
-      try {
-        parsedObj = JSON.parse(jsonMatch[0]) as Record<string, unknown>;
-      } catch {
-        continue;
-      }
-
-      const parsedPrompt =
-        typeof parsedObj.simplifiedPrompt === 'string'
-          ? parsedObj.simplifiedPrompt.trim()
-          : '';
-      if (!parsedPrompt) continue;
-
-      const parsedNote =
-        typeof parsedObj.linguisticChangeNote === 'string' &&
-        parsedObj.linguisticChangeNote.trim().length > 0
-          ? parsedObj.linguisticChangeNote.trim()
-          : strategyInfo.defaultTechnicalNoteAr;
-
-      const verification = verifyConstrainedCandidateOutput({
-        candidateText: parsedPrompt,
-        req,
-      });
-
-      if (verification.valid) {
-        return {
-          simplifiedPrompt: verification.cleanedText,
-          linguisticChangeNote: parsedNote,
-          source: 'gemini_generated_rule_checked',
-        };
-      }
-    } catch {
-      continue;
+    const rawText = (response.text || '').trim();
+    if (!rawText) {
+      return selectStrategyAlignedFallbackPrompt(req);
     }
+
+    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) {
+      return selectStrategyAlignedFallbackPrompt(req);
+    }
+
+    const parsedObj = JSON.parse(jsonMatch[0]) as Record<string, unknown>;
+    const parsedPrompt =
+      typeof parsedObj.simplifiedPrompt === 'string'
+        ? parsedObj.simplifiedPrompt.trim()
+        : '';
+    if (!parsedPrompt) {
+      return selectStrategyAlignedFallbackPrompt(req);
+    }
+
+    const parsedNote =
+      typeof parsedObj.linguisticChangeNote === 'string' &&
+      parsedObj.linguisticChangeNote.trim().length > 0
+        ? parsedObj.linguisticChangeNote.trim()
+        : strategyInfo.defaultTechnicalNoteAr;
+
+    const verification = verifyConstrainedCandidateOutput({
+      candidateText: parsedPrompt,
+      req,
+    });
+
+    if (verification.valid) {
+      return {
+        simplifiedPrompt: verification.cleanedText,
+        linguisticChangeNote: parsedNote,
+        source: 'gemini_generated_rule_checked',
+      };
+    }
+  } catch {
+    return selectStrategyAlignedFallbackPrompt(req);
   }
 
   return selectStrategyAlignedFallbackPrompt(req);

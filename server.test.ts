@@ -5,6 +5,7 @@ import {
   app,
   ConstrainedSimplifyRequest,
   GenAIClientLike,
+  PRIMARY_SIMPLIFY_MODEL,
   selectStrategyAlignedFallbackPrompt,
   setGenAIClientFactoryForTesting,
 } from './server';
@@ -893,6 +894,72 @@ export async function runPhase2BTests(): Promise<{
         mock.stats.callCount === 1,
         'Gemini must be called once when 2 distinct official cards are provided'
       );
+    });
+
+    // 25. استدعاء نموذج Flash الأساسي مرة واحدة فقط دون انتقال بين النماذج أو إعادة محاولة على نفس النموذج
+    await test('25. استدعاء PRIMARY_SIMPLIFY_MODEL (gemini-3.8-flash) مرة واحدة كحد أقصى دون انتقال بين النماذج أو إعادة محاولة عند الفشل أو الرفض', async () => {
+      assertCondition(
+        PRIMARY_SIMPLIFY_MODEL === 'gemini-3.8-flash',
+        `Expected PRIMARY_SIMPLIFY_MODEL='gemini-3.8-flash', got ${PRIMARY_SIMPLIFY_MODEL}`
+      );
+
+      const failureScenarios: Array<{
+        name: string;
+        handler: () => Promise<{ text?: string }> | { text?: string };
+      }> = [
+        {
+          name: 'network/API error',
+          handler: async () => {
+            throw new Error('Upstream timeout');
+          },
+        },
+        {
+          name: 'systemInstruction error (no same-model retry)',
+          handler: async () => {
+            throw new Error('Developer instruction is not supported');
+          },
+        },
+        {
+          name: 'empty text response',
+          handler: () => ({ text: '   ' }),
+        },
+        {
+          name: 'malformed JSON response',
+          handler: () => ({ text: 'not valid json at all' }),
+        },
+        {
+          name: 'rejected safety output',
+          handler: () => ({
+            text: JSON.stringify({
+              simplifiedPrompt: 'تَدْرِيبٌ لِعِلَاجِ التَّوَحُّدِ فَوْراً.',
+              linguisticChangeNote: 'اختصار.',
+            }),
+          }),
+        },
+      ];
+
+      for (const scenario of failureScenarios) {
+        const mock = createMockGeminiClient(scenario.handler);
+        setGenAIClientFactoryForTesting(() => mock.client);
+
+        const { status, data } = await postJson(
+          '/api/gemini/simplify',
+          createValidV2Request({ linguisticStrategy: 'core_reduction' })
+        );
+
+        assertCondition(
+          status === 200 && data.source === 'fallback_safe',
+          `Scenario "${scenario.name}" must return HTTP 200 fallback_safe, got ${status} / ${String(data.source)}`
+        );
+        assertCondition(
+          mock.stats.callCount === 1,
+          `Scenario "${scenario.name}" must call Gemini EXACTLY once, got ${mock.stats.callCount}`
+        );
+        assertCondition(
+          mock.stats.lastModel === 'gemini-3.8-flash',
+          `Scenario "${scenario.name}" must use model gemini-3.8-flash, got ${String(mock.stats.lastModel)}`
+        );
+      }
     });
   } finally {
     setGenAIClientFactoryForTesting(null);

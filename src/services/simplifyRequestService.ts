@@ -1,0 +1,283 @@
+import {
+  ActivityId,
+  AdaptivePolicyConfig,
+  ChildProfile,
+  LanguageLevel,
+  LinguisticStrategyId,
+  PromptSource,
+  StepDefinition,
+  SystemEventRecord,
+} from '../types';
+import {
+  stripArabicDiacritics,
+  validateOutput,
+} from '../data/curriculum';
+
+export const OFFICIAL_COMMUNICATION_MODES: readonly ChildProfile['communication_mode'][] = [
+  'لفظي',
+  'بصري / بطاقات',
+  'إشارة + لفظي محدود',
+  'متنوع',
+] as const;
+
+/**
+ * Preserves the exact diversification cycle order originally indexed by `simplifyAttemptIndex`
+ * (matching `INTERACTION_MECHANICS_LABELS`), mapped deterministically to the 4 approved V2.2
+ * `LinguisticStrategyId` values outside Gemini.
+ */
+export const ATTEMPT_INDEX_TO_V2_STRATEGY: readonly LinguisticStrategyId[] = [
+  'core_reduction',         // 0: Core PECS Reduction
+  'rhythmic_cloze',         // 1: Rhythmic Cloze
+  'linguistic_modeling',    // 2: Motor/Sensory Modeling
+  'linguistic_modeling',    // 3: First-Person Gestalt Modeling
+  'binary_choice_phrasing', // 4: Forced Alternatives
+] as const;
+
+export const V2_STRATEGY_LABELS_AR: Record<LinguisticStrategyId, string> = {
+  core_reduction: 'اختصار التعليمة المحورية (core_reduction)',
+  rhythmic_cloze: 'الإكمال اللفظي الإيقاعي الموجه (rhythmic_cloze)',
+  linguistic_modeling: 'النمذجة اللغوية المباشرة (linguistic_modeling)',
+  binary_choice_phrasing: 'صياغة التخيير الثنائي المباشر (binary_choice_phrasing)',
+};
+
+export interface V2SimplifyRequestPayload {
+  activityId: ActivityId;
+  variation: string;
+  stepId: number;
+  objectiveId: string;
+  objectiveTitle: string;
+  originalPrompt: string;
+  languageLevel: LanguageLevel;
+  communicationMode: ChildProfile['communication_mode'];
+  linguisticStrategy: LinguisticStrategyId;
+  approvedCardsList: string[];
+  previousPrompts: string[];
+  policyConfig: {
+    allowRhythmicClozeForNonVerbal: boolean;
+  };
+}
+
+export type BuildV2SimplifyPayloadResult =
+  | {
+      ready: true;
+      payload: V2SimplifyRequestPayload;
+      selectedStrategy: LinguisticStrategyId;
+      strategyLabelAr: string;
+    }
+  | {
+      ready: false;
+      reason: 'missing_child' | 'invalid_communication_mode' | 'invalid_language_level' | 'missing_approved_cards';
+    };
+
+function normalizeCardLabelForUniqueness(text: string): string {
+  return stripArabicDiacritics(String(text || ''))
+    .replace(/[.!؟?,،:؛"'«»()[\]]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function hasValidChildForSimplify(
+  child: ChildProfile | null | undefined
+): child is ChildProfile {
+  if (!child) return false;
+  if (typeof child.child_id !== 'string' || child.child_id.trim().length === 0) {
+    return false;
+  }
+  if (![1, 2, 3].includes(child.language_level)) {
+    return false;
+  }
+  if (!OFFICIAL_COMMUNICATION_MODES.includes(child.communication_mode)) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Deterministically selects one of the 4 approved V2.2 linguistic strategies
+ * purely outside Gemini:
+ * 1. Follows the diversification cycle derived from `attemptIndex`.
+ * 2. Respects the policy gate for `rhythmic_cloze` on `'بصري / بطاقات'`.
+ * 3. Falls back from `binary_choice_phrasing` to `core_reduction` when fewer
+ *    than 2 distinct approved cards are available.
+ */
+export function selectDeterministicV2Strategy(params: {
+  attemptIndex: number;
+  communicationMode: ChildProfile['communication_mode'];
+  approvedCardsList: readonly string[];
+  allowRhythmicClozeForNonVerbal: boolean;
+}): LinguisticStrategyId {
+  const safeIdx = Math.abs(Math.trunc(Number(params.attemptIndex) || 0));
+  let candidate: LinguisticStrategyId =
+    ATTEMPT_INDEX_TO_V2_STRATEGY[safeIdx % ATTEMPT_INDEX_TO_V2_STRATEGY.length];
+
+  if (
+    candidate === 'rhythmic_cloze' &&
+    params.communicationMode === 'بصري / بطاقات' &&
+    !params.allowRhythmicClozeForNonVerbal
+  ) {
+    candidate = 'linguistic_modeling';
+  }
+
+  if (candidate === 'binary_choice_phrasing') {
+    const distinctCards = new Set(
+      params.approvedCardsList
+        .map((label) => normalizeCardLabelForUniqueness(label))
+        .filter((label) => label.length > 0)
+    );
+    if (distinctCards.size < 2) {
+      candidate = 'core_reduction';
+    }
+  }
+
+  return candidate;
+}
+
+/**
+ * Builds the strict V2.2 constrained simplify request payload from real session,
+ * activity, step, child, and frozen session policy values.
+ * Never invents fallback child data when `child` or `communication_mode` is missing/invalid.
+ */
+export function buildConstrainedSimplifyPayload(params: {
+  activityId: ActivityId;
+  variation: string;
+  step: StepDefinition;
+  originalPrompt: string;
+  child: ChildProfile | null | undefined;
+  attemptIndex: number;
+  previousPrompts: readonly string[];
+  activeSessionPolicy: Pick<AdaptivePolicyConfig, 'allowRhythmicClozeForNonVerbal'>;
+}): BuildV2SimplifyPayloadResult {
+  if (
+    !params.child ||
+    typeof params.child.child_id !== 'string' ||
+    params.child.child_id.trim().length === 0
+  ) {
+    return { ready: false, reason: 'missing_child' };
+  }
+
+  if (!OFFICIAL_COMMUNICATION_MODES.includes(params.child.communication_mode)) {
+    return { ready: false, reason: 'invalid_communication_mode' };
+  }
+
+  if (![1, 2, 3].includes(params.child.language_level)) {
+    return { ready: false, reason: 'invalid_language_level' };
+  }
+
+  const approvedCardsList = params.step.cards
+    .map((c) => c.label.trim())
+    .filter((label) => label.length > 0);
+
+  if (approvedCardsList.length === 0) {
+    return { ready: false, reason: 'missing_approved_cards' };
+  }
+
+  const allowRhythmicClozeForNonVerbal =
+    params.activeSessionPolicy.allowRhythmicClozeForNonVerbal === true;
+
+  const linguisticStrategy = selectDeterministicV2Strategy({
+    attemptIndex: params.attemptIndex,
+    communicationMode: params.child.communication_mode,
+    approvedCardsList,
+    allowRhythmicClozeForNonVerbal,
+  });
+
+  const payload: V2SimplifyRequestPayload = {
+    activityId: params.activityId,
+    variation: params.variation,
+    stepId: params.step.step_id,
+    objectiveId: params.step.objective.objective_id,
+    objectiveTitle: params.step.objective.objective_title,
+    originalPrompt: params.originalPrompt,
+    languageLevel: params.child.language_level,
+    communicationMode: params.child.communication_mode,
+    linguisticStrategy,
+    approvedCardsList,
+    previousPrompts: Array.from(
+      new Set(
+        params.previousPrompts
+          .map((p) => p.trim())
+          .filter((p) => p.length > 0)
+      )
+    ),
+    policyConfig: {
+      allowRhythmicClozeForNonVerbal,
+    },
+  };
+
+  return {
+    ready: true,
+    payload,
+    selectedStrategy: linguisticStrategy,
+    strategyLabelAr: V2_STRATEGY_LABELS_AR[linguisticStrategy],
+  };
+}
+
+/**
+ * Validates and resolves a V2.2 simplify response on the client, preserving
+ * local safety validation, anti-repetition against `historyToBlock`, and
+ * proper mapping of `gemini_generated_rule_checked` vs `fallback_safe`.
+ */
+export function resolveV2SimplifyResponse(params: {
+  data: {
+    simplifiedPrompt?: unknown;
+    linguisticChangeNote?: unknown;
+    source?: unknown;
+  };
+  historyToBlock: readonly string[];
+  fallbackPrompt: string;
+  fallbackNote: string;
+  fallbackLabel: string;
+  selectedStrategyLabel: string;
+}): {
+  finalPrompt: string;
+  finalNote: string;
+  finalLabel: string;
+  finalSource: PromptSource;
+  finalStatus: SystemEventRecord['model_status'];
+  usedLocalFallback: boolean;
+} {
+  const candidateText =
+    typeof params.data.simplifiedPrompt === 'string'
+      ? params.data.simplifiedPrompt.trim()
+      : '';
+  const candidateNote =
+    typeof params.data.linguisticChangeNote === 'string' &&
+    params.data.linguisticChangeNote.trim().length > 0
+      ? params.data.linguisticChangeNote.trim()
+      : params.fallbackNote;
+
+  const clientValidation = validateOutput(candidateText);
+  const normalizedCandidate = stripArabicDiacritics(candidateText);
+  const isRepeatedOnClient =
+    candidateText.length > 0 &&
+    params.historyToBlock.some(
+      (prev) => stripArabicDiacritics(prev) === normalizedCandidate
+    );
+
+  if (!clientValidation.valid || isRepeatedOnClient) {
+    return {
+      finalPrompt: params.fallbackPrompt,
+      finalNote: params.fallbackNote,
+      finalLabel: params.fallbackLabel,
+      finalSource: 'fallback_safe',
+      finalStatus: !clientValidation.valid ? 'rejected_by_filter' : 'fallback_used',
+      usedLocalFallback: true,
+    };
+  }
+
+  const isRuleCheckedGemini =
+    params.data.source === 'gemini_generated_rule_checked';
+
+  return {
+    finalPrompt: clientValidation.cleanedText,
+    finalNote: candidateNote,
+    finalLabel: params.selectedStrategyLabel,
+    finalSource: isRuleCheckedGemini
+      ? 'gemini_generated_rule_checked'
+      : 'fallback_safe',
+    finalStatus: isRuleCheckedGemini
+      ? 'gemini_generated_rule_checked'
+      : 'fallback_used',
+    usedLocalFallback: false,
+  };
+}

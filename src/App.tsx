@@ -21,8 +21,6 @@ import {
 import {
   ACTIVITIES_CURRICULUM,
   getVariedFallbackPrompt,
-  stripArabicDiacritics,
-  validateOutput,
 } from './data/curriculum';
 import { db, SUPABASE_ADAPTIVE_MIGRATION_SQL } from './services/database';
 import { speechService } from './services/speech';
@@ -46,6 +44,10 @@ import {
   clonePolicySnapshot,
   validateAdaptivePolicyInput,
 } from './services/policySettingsService';
+import {
+  buildConstrainedSimplifyPayload,
+  resolveV2SimplifyResponse,
+} from './services/simplifyRequestService';
 import { AsmaeAvatar } from './components/AsmaeAvatar';
 import { PecsCardIllustration } from './components/PecsCardIllustration';
 import { ResponseLogModal } from './components/ResponseLogModal';
@@ -445,13 +447,18 @@ export default function App() {
       activity_id: selectedActivityId,
       step_id: currentStep.step_id,
       event_type: 'PROMPT_REPEAT',
-      model_status: promptSource === 'gemini_verified' ? 'gemini_verified' : 'static_used',
+      model_status:
+        promptSource === 'gemini_generated_rule_checked'
+          ? 'gemini_generated_rule_checked'
+          : promptSource === 'gemini_verified'
+          ? 'gemini_verified'
+          : 'static_used',
       details: `إعادة نطق الجملة للطفل (${currentChild?.alias || '—'}): "${currentPromptText}"`,
     });
     setSystemEvents(evts);
   };
 
-  // Button 2: ✨ تبسيط لغوي تكيفي (Gemini 3.8 Flash — TEACCH & PECS)
+  // Button 2: ✨ تبسيط لغوي تكيفي (V2.2 Constrained Contract — Gemini Flash single call)
   const handleSimplifyWithGemini = async () => {
     if (isSimplifying) return;
     if (isMuted) {
@@ -465,93 +472,20 @@ export default function App() {
     const beforeText = currentPromptText;
     setOriginalPromptBeforeAI(beforeText);
 
-    const childLangLevel = currentChild?.language_level || 1;
     const approvedCardLabels = currentStep.cards.map((c) => c.label);
     const historyToBlock = Array.from(new Set([...previousPrompts, currentPromptText]));
     const nextAttemptIdx = simplifyAttemptIndex;
+    const fallbackLevel = currentChild?.language_level || 1;
 
-    // Prepare non-repeating varied fallback in case of offline network
+    // Prepare local safe fallback in case child data is incomplete, offline, or output rejected
     const variedFallback = getVariedFallbackPrompt(
       selectedActivityId,
       currentStep.step_id,
-      childLangLevel,
+      fallbackLevel,
       historyToBlock
     );
 
-    try {
-      const response = await fetch('/api/gemini/simplify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          activity_id: selectedActivityId,
-          step_id: currentStep.step_id,
-          language_level: childLangLevel,
-          support_type: 'simplify',
-          current_prompt: currentStep.defaultPrompt,
-          approved_cards_list: approvedCardLabels,
-          previousPrompts: historyToBlock,
-          attemptIndex: nextAttemptIdx,
-        }),
-      });
-
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
-      }
-
-      const data = await response.json();
-      const candidateText = data.simplifiedPrompt || data.simplified_text || data.text || '';
-      const candidateRationale = data.scientificRationale || data.scientific_rationale || '';
-      const candidateMechanic = data.mechanic_used || variedFallback.mechanicName;
-
-      const clientValidation = validateOutput(candidateText);
-      const isRepeatedOnClient = historyToBlock.some(
-        (prev) => stripArabicDiacritics(prev) === stripArabicDiacritics(candidateText)
-      );
-
-      let finalPrompt = candidateText;
-      let finalRationale = candidateRationale;
-      let finalMechanic = candidateMechanic;
-      let finalSource: PromptSource =
-        data.source === 'gemini_verified' ? 'gemini_verified' : 'fallback_safe';
-      let finalStatus: SystemEventRecord['model_status'] =
-        data.model_status || 'gemini_verified';
-
-      if (!clientValidation.valid || isRepeatedOnClient) {
-        finalPrompt = variedFallback.simplifiedPrompt;
-        finalRationale = variedFallback.scientificRationale;
-        finalMechanic = variedFallback.mechanicName;
-        finalSource = 'fallback_safe';
-        finalStatus = !clientValidation.valid ? 'rejected_by_filter' : 'fallback_used';
-      }
-
-      setCurrentPromptText(finalPrompt);
-      setScientificRationale(finalRationale);
-      setMechanicUsedLabel(finalMechanic);
-      setPromptSource(finalSource);
-      setPreviousPrompts((prev) => Array.from(new Set([...prev, beforeText, finalPrompt])));
-      setSimplifyAttemptIndex((prev) => prev + 1);
-
-      setSystemState('PRESENTING');
-      speechService.speak(finalPrompt, () => {
-        setSystemState('WAITING');
-      });
-
-      setStatusToast(
-        finalSource === 'gemini_verified'
-          ? `✨ تم توليد صياغة تواصلية جديدة (${finalMechanic}) عبر Gemini للمستوى (${childLangLevel}).`
-          : `✨ تم تطبيق صياغة بديلة غير مكررة (${finalMechanic}) للمستوى (${childLangLevel}).`
-      );
-
-      const evts = await db.logSystemEvent({
-        session_id: currentSessionId,
-        activity_id: selectedActivityId,
-        step_id: currentStep.step_id,
-        event_type: 'PROMPT_SIMPLIFY',
-        model_status: finalStatus,
-        details: `تبسيط تكيفي (مستوى ${childLangLevel} — ${finalMechanic}): "${finalPrompt}" — الأساس العلمي: ${finalRationale}`,
-      });
-      setSystemEvents(evts);
-    } catch {
+    const applyLocalFallback = async (toastMessage: string, eventDetail: string) => {
       setCurrentPromptText(variedFallback.simplifiedPrompt);
       setScientificRationale(variedFallback.scientificRationale);
       setMechanicUsedLabel(variedFallback.mechanicName);
@@ -565,8 +499,97 @@ export default function App() {
       speechService.speak(variedFallback.simplifiedPrompt, () => {
         setSystemState('WAITING');
       });
+      setStatusToast(toastMessage);
+
+      const evts = await db.logSystemEvent({
+        session_id: currentSessionId,
+        activity_id: selectedActivityId,
+        step_id: currentStep.step_id,
+        event_type: 'PROMPT_SIMPLIFY',
+        model_status: 'fallback_used',
+        details: eventDetail,
+      });
+      setSystemEvents(evts);
+    };
+
+    try {
+      const built = buildConstrainedSimplifyPayload({
+        activityId: selectedActivityId,
+        variation: selectedVariationId,
+        step: currentStep,
+        originalPrompt: currentStep.defaultPrompt,
+        child: currentChild,
+        attemptIndex: nextAttemptIdx,
+        previousPrompts: historyToBlock,
+        activeSessionPolicy,
+      });
+
+      // Strict guard: never invoke Gemini if child profile or valid communication_mode is missing
+      if (!built.ready) {
+        await applyLocalFallback(
+          `✨ تم استخدام الصياغة المحلية الآمنة (${variedFallback.mechanicName}) لعدم اكتمال بيانات ملف الطفل الحالية.`,
+          `صياغة احتياطية محلية (سبب تجاوز Gemini: ${built.reason}) — "${variedFallback.simplifiedPrompt}"`
+        );
+        return;
+      }
+
+      // Ensure payload uses exact real approved cards from the step
+      const payload = {
+        ...built.payload,
+        approvedCardsList: approvedCardLabels,
+      };
+
+      const response = await fetch('/api/gemini/simplify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+
+      const data = await response.json();
+      const resolved = resolveV2SimplifyResponse({
+        data,
+        historyToBlock,
+        fallbackPrompt: variedFallback.simplifiedPrompt,
+        fallbackNote: variedFallback.scientificRationale,
+        fallbackLabel: variedFallback.mechanicName,
+        selectedStrategyLabel: built.strategyLabelAr,
+      });
+
+      setCurrentPromptText(resolved.finalPrompt);
+      setScientificRationale(resolved.finalNote);
+      setMechanicUsedLabel(resolved.finalLabel);
+      setPromptSource(resolved.finalSource);
+      setPreviousPrompts((prev) => Array.from(new Set([...prev, beforeText, resolved.finalPrompt])));
+      setSimplifyAttemptIndex((prev) => prev + 1);
+
+      setSystemState('PRESENTING');
+      speechService.speak(resolved.finalPrompt, () => {
+        setSystemState('WAITING');
+      });
+
       setStatusToast(
-        `✨ تم تطبيق التنويع التكيفي المعتمد (${variedFallback.mechanicName}) للمستوى ${childLangLevel}.`
+        resolved.finalSource === 'gemini_generated_rule_checked'
+          ? `✨ تم توليد صياغة لغوية مقيدة ومراجعة (${resolved.finalLabel}) للمستوى (${payload.languageLevel}).`
+          : `✨ تم تطبيق صياغة احتياطية آمنة غير مكررة (${resolved.finalLabel}) للمستوى (${payload.languageLevel}).`
+      );
+
+      const evts = await db.logSystemEvent({
+        session_id: currentSessionId,
+        activity_id: selectedActivityId,
+        step_id: currentStep.step_id,
+        event_type: 'PROMPT_SIMPLIFY',
+        model_status: resolved.finalStatus,
+        details: `تبسيط لغوي V2.2 (مستوى ${payload.languageLevel} — ${resolved.finalLabel}): "${resolved.finalPrompt}" — ملاحظة التغيير اللغوي: ${resolved.finalNote}`,
+      });
+      setSystemEvents(evts);
+    } catch {
+      await applyLocalFallback(
+        `✨ تم تطبيق الصياغة الاحتياطية المحلية (${variedFallback.mechanicName}) للمستوى ${fallbackLevel}.`,
+        `صياغة احتياطية محلية بعد تعذر الاتصال بالخادم (مستوى ${fallbackLevel}) — "${variedFallback.simplifiedPrompt}"`
       );
     } finally {
       setIsSimplifying(false);
@@ -988,12 +1011,15 @@ export default function App() {
                     {promptSource !== 'static' && (
                       <span
                         className={`text-[11px] font-bold px-2.5 py-0.5 rounded-lg border ${
+                          promptSource === 'gemini_generated_rule_checked' ||
                           promptSource === 'gemini_verified'
                             ? 'bg-emerald-50 text-emerald-900 border-emerald-300'
                             : 'bg-amber-50 text-amber-900 border-amber-300'
                         }`}
                       >
-                        {promptSource === 'gemini_verified'
+                        {promptSource === 'gemini_generated_rule_checked'
+                          ? '✓ صياغة مقيدة ومراجعة (gemini_generated_rule_checked)'
+                          : promptSource === 'gemini_verified'
                           ? '✓ توليد ذكي موثق (gemini_verified)'
                           : 'تنويع تكيفي آمن (fallback_safe)'}
                       </span>
@@ -1008,13 +1034,13 @@ export default function App() {
                     « {currentPromptText} »
                   </p>
 
-                  {/* SCIENTIFIC RATIONALE & BEFORE/AFTER BOX (TEACCH & PECS Protocol) */}
+                  {/* LINGUISTIC CHANGE NOTE & BEFORE/AFTER BOX (TEACCH & PECS Protocol) */}
                   {(scientificRationale ||
                     (originalPromptBeforeAI && originalPromptBeforeAI !== currentPromptText)) && (
                     <div className="bg-white border-2 border-[#52B788]/60 rounded-2xl p-4 text-right space-y-2.5 shadow-2xs">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="text-xs sm:text-sm font-bold text-[#1D3557] flex items-center gap-1.5">
-                          <span>🧬 الأساس العلمي للتبسيط التوليدي (منهج TEACCH / PECS)</span>
+                          <span>🧬 ملاحظة التغيير اللغوي (منهج TEACCH / PECS)</span>
                           <span className="text-xs font-semibold text-[#457B9D]">
                             · المستوى اللغوي ({currentChild?.language_level || 1})
                           </span>
