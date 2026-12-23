@@ -21,6 +21,7 @@ import {
   DEFAULT_ADAPTIVE_POLICY,
   getObjectiveHistory,
 } from './adaptiveEngine';
+import { validateAdaptivePolicyInput } from './policySettingsService';
 
 export const SUPABASE_URL = 'https://qanbhanwdjymmgncyqya.supabase.co';
 export const SUPABASE_ANON_KEY =
@@ -735,40 +736,84 @@ export class DualSyncDatabase {
   }
 
   // ==================== POLICY CONFIGURATION ====================
+  private repairPolicyConfigToDefault(): AdaptivePolicyConfig {
+    const fallback: AdaptivePolicyConfig = { ...DEFAULT_ADAPTIVE_POLICY };
+    try {
+      this.storage.setItem(
+        STORAGE_KEYS.policy_config,
+        JSON.stringify(fallback)
+      );
+    } catch {
+      // Ignore storage write errors during safe fallback repair
+    }
+    return fallback;
+  }
+
   public getPolicyConfig(): AdaptivePolicyConfig {
     try {
       const raw = this.storage.getItem(STORAGE_KEYS.policy_config);
       if (!raw) {
-        this.storage.setItem(
-          STORAGE_KEYS.policy_config,
-          JSON.stringify(DEFAULT_ADAPTIVE_POLICY)
-        );
-        return DEFAULT_ADAPTIVE_POLICY;
+        return this.repairPolicyConfigToDefault();
       }
-      const parsed = JSON.parse(raw) as AdaptivePolicyConfig;
-      if (!parsed || typeof parsed !== 'object') {
-        return DEFAULT_ADAPTIVE_POLICY;
+      const parsed = JSON.parse(raw) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return this.repairPolicyConfigToDefault();
+      }
+      const parsedRecord = parsed as Record<string, unknown>;
+      const merged = {
+        ...DEFAULT_ADAPTIVE_POLICY,
+        ...parsedRecord,
+      };
+      const validation = validateAdaptivePolicyInput(merged);
+      if (!validation.valid || !validation.sanitized) {
+        return this.repairPolicyConfigToDefault();
       }
       const normalized: AdaptivePolicyConfig = {
-        ...DEFAULT_ADAPTIVE_POLICY,
-        ...parsed,
+        policy_version: '',
+        updated_at:
+          typeof parsedRecord.updated_at === 'string' &&
+          parsedRecord.updated_at.trim().length > 0
+            ? parsedRecord.updated_at
+            : DEFAULT_ADAPTIVE_POLICY.updated_at,
+        ...validation.sanitized,
       };
       normalized.policy_version = computePolicyVersion(normalized);
       return normalized;
     } catch {
-      return DEFAULT_ADAPTIVE_POLICY;
+      return this.repairPolicyConfigToDefault();
     }
   }
 
   public savePolicyConfig(
     config: Omit<AdaptivePolicyConfig, 'policy_version'> | AdaptivePolicyConfig
   ): AdaptivePolicyConfig {
-    const policy_version = computePolicyVersion(config);
-    const fullConfig: AdaptivePolicyConfig = {
+    if (!config || typeof config !== 'object' || Array.isArray(config)) {
+      throw new Error('إعدادات السياسة التربوية غير صالحة: يجب تمرير كائن إعدادات صحيح.');
+    }
+    const configRecord = config as Record<string, unknown>;
+    const merged = {
       ...DEFAULT_ADAPTIVE_POLICY,
-      ...config,
+      ...configRecord,
+    };
+    const validation = validateAdaptivePolicyInput(merged);
+    if (!validation.valid || !validation.sanitized) {
+      throw new Error(
+        `فشل حفظ إعدادات السياسة التربوية لوجود قيم غير صالحة: ${validation.errors.join(' | ')}`
+      );
+    }
+    const updated_at =
+      typeof configRecord.updated_at === 'string' &&
+      configRecord.updated_at.trim().length > 0
+        ? configRecord.updated_at
+        : new Date().toISOString();
+    const policy_version = computePolicyVersion({
+      ...validation.sanitized,
+      updated_at,
+    });
+    const fullConfig: AdaptivePolicyConfig = {
       policy_version,
-      updated_at: config.updated_at || new Date().toISOString(),
+      updated_at,
+      ...validation.sanitized,
     };
     this.storage.setItem(STORAGE_KEYS.policy_config, JSON.stringify(fullConfig));
     return fullConfig;
@@ -1729,27 +1774,67 @@ export class DualSyncDatabase {
 
   public importFullBackupJSON(jsonString: string): boolean {
     try {
-      const parsed = JSON.parse(jsonString);
-      if (parsed.policy_config && typeof parsed.policy_config === 'object') {
-        this.savePolicyConfig(parsed.policy_config);
+      const parsed = JSON.parse(jsonString) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return false;
       }
-      if (Array.isArray(parsed.children)) {
-        this.writeLocal(STORAGE_KEYS.children, parsed.children);
+      const backup = parsed as Record<string, unknown>;
+
+      // Validate policy_config strictly BEFORE modifying any storage collection
+      const hasPolicyConfig =
+        Object.prototype.hasOwnProperty.call(backup, 'policy_config') &&
+        backup.policy_config !== undefined;
+      let validatedPolicyToSave:
+        | (Omit<AdaptivePolicyConfig, 'policy_version'> & { updated_at: string })
+        | null = null;
+
+      if (hasPolicyConfig) {
+        const rawPolicy = backup.policy_config;
+        if (
+          !rawPolicy ||
+          typeof rawPolicy !== 'object' ||
+          Array.isArray(rawPolicy)
+        ) {
+          return false;
+        }
+        const rawPolicyRecord = rawPolicy as Record<string, unknown>;
+        const validation = validateAdaptivePolicyInput({
+          ...DEFAULT_ADAPTIVE_POLICY,
+          ...rawPolicyRecord,
+        });
+        if (!validation.valid || !validation.sanitized) {
+          return false;
+        }
+        validatedPolicyToSave = {
+          ...validation.sanitized,
+          updated_at:
+            typeof rawPolicyRecord.updated_at === 'string' &&
+            rawPolicyRecord.updated_at.trim().length > 0
+              ? rawPolicyRecord.updated_at
+              : new Date().toISOString(),
+        };
       }
-      if (Array.isArray(parsed.sessions)) {
-        this.writeLocal(STORAGE_KEYS.sessions, parsed.sessions);
+
+      if (validatedPolicyToSave) {
+        this.savePolicyConfig(validatedPolicyToSave);
       }
-      if (Array.isArray(parsed.turns)) {
-        this.writeLocal(STORAGE_KEYS.turns, parsed.turns);
+      if (Array.isArray(backup.children)) {
+        this.writeLocal(STORAGE_KEYS.children, backup.children);
       }
-      if (Array.isArray(parsed.observations)) {
-        this.writeLocal(STORAGE_KEYS.observations, parsed.observations);
+      if (Array.isArray(backup.sessions)) {
+        this.writeLocal(STORAGE_KEYS.sessions, backup.sessions);
       }
-      if (Array.isArray(parsed.adaptive_traces)) {
-        this.writeLocal(STORAGE_KEYS.adaptive_traces, parsed.adaptive_traces);
+      if (Array.isArray(backup.turns)) {
+        this.writeLocal(STORAGE_KEYS.turns, backup.turns);
       }
-      if (Array.isArray(parsed.system_events)) {
-        this.writeLocal(STORAGE_KEYS.system_events, parsed.system_events);
+      if (Array.isArray(backup.observations)) {
+        this.writeLocal(STORAGE_KEYS.observations, backup.observations);
+      }
+      if (Array.isArray(backup.adaptive_traces)) {
+        this.writeLocal(STORAGE_KEYS.adaptive_traces, backup.adaptive_traces);
+      }
+      if (Array.isArray(backup.system_events)) {
+        this.writeLocal(STORAGE_KEYS.system_events, backup.system_events);
       }
       return true;
     } catch {

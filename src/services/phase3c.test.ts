@@ -706,6 +706,357 @@ async function runTests() {
       }
     );
 
+    // 11. database.savePolicyConfig() rejects maxNoResponseAttemptsBeforeDelegate outside 1..4
+    await testCase(
+      '11. db.savePolicyConfig() rejects maxNoResponseAttemptsBeforeDelegate outside 1..4',
+      async () => {
+        const { database } = createDb();
+        for (const badVal of [0, 5, -2, 2.5, Number.NaN]) {
+          let threw = false;
+          try {
+            database.savePolicyConfig({
+              ...getDefaultPolicyDraft(),
+              maxNoResponseAttemptsBeforeDelegate: badVal,
+              updated_at: '2026-12-23T10:00:00.000Z',
+            });
+          } catch {
+            threw = true;
+          }
+          assertCondition(
+            threw,
+            `Expected db.savePolicyConfig() to throw for maxNoResponseAttemptsBeforeDelegate=${String(badVal)}`
+          );
+        }
+      }
+    );
+
+    // 12. database.savePolicyConfig() rejects rhythmic_cloze for defaultLinguisticStrategyForRepeatSpeech
+    await testCase(
+      '12. db.savePolicyConfig() rejects rhythmic_cloze in defaultLinguisticStrategyForRepeatSpeech',
+      async () => {
+        const { database } = createDb();
+        let threw = false;
+        try {
+          database.savePolicyConfig({
+            ...getDefaultPolicyDraft(),
+            defaultLinguisticStrategyForRepeatSpeech: 'rhythmic_cloze' as never,
+            updated_at: '2026-12-23T10:00:00.000Z',
+          });
+        } catch {
+          threw = true;
+        }
+        assertCondition(
+          threw,
+          'Expected db.savePolicyConfig() to throw when defaultLinguisticStrategyForRepeatSpeech is rhythmic_cloze'
+        );
+      }
+    );
+
+    // 13. database.savePolicyConfig() rejects recommendedSlowPlaybackRate outside 0.70..1.00
+    await testCase(
+      '13. db.savePolicyConfig() rejects recommendedSlowPlaybackRate outside 0.70..1.00',
+      async () => {
+        const { database } = createDb();
+        for (const badRate of [0.69, 0.5, 1.01, 1.5, Number.NaN]) {
+          let threw = false;
+          try {
+            database.savePolicyConfig({
+              ...getDefaultPolicyDraft(),
+              recommendedSlowPlaybackRate: badRate,
+              updated_at: '2026-12-23T10:00:00.000Z',
+            });
+          } catch {
+            threw = true;
+          }
+          assertCondition(
+            threw,
+            `Expected db.savePolicyConfig() to throw for recommendedSlowPlaybackRate=${String(badRate)}`
+          );
+        }
+      }
+    );
+
+    // 14. Failed savePolicyConfig() never mutates previously saved policy and recomputes forged policy_version
+    await testCase(
+      '14. Failed db.savePolicyConfig() keeps previous saved policy intact and recomputes forged policy_version',
+      async () => {
+        const { database, storage } = createDb();
+        const savedValid = database.savePolicyConfig({
+          ...getDefaultPolicyDraft(),
+          policy_version: 'FAKE-MANUAL-VERSION',
+          maxNoResponseAttemptsBeforeDelegate: 3,
+          defaultLinguisticStrategyForRepeatSpeech: 'core_reduction',
+          recommendedSlowPlaybackRate: 0.85,
+          updated_at: '2026-12-23T10:05:00.000Z',
+        } as AdaptivePolicyConfig);
+
+        assertCondition(
+          savedValid.policy_version !== 'FAKE-MANUAL-VERSION',
+          'savePolicyConfig() must ignore manual/forged policy_version and recompute via computePolicyVersion()'
+        );
+        assertCondition(
+          savedValid.policy_version === computePolicyVersion(savedValid),
+          'Recomputed policy_version must match computePolicyVersion()'
+        );
+
+        const rawBefore = storage.getItem(STORAGE_KEYS.policy_config);
+        let threw = false;
+        try {
+          database.savePolicyConfig({
+            ...getDefaultPolicyDraft(),
+            maxNoResponseAttemptsBeforeDelegate: 99,
+            defaultLinguisticStrategyForRepeatSpeech: 'rhythmic_cloze' as never,
+            recommendedSlowPlaybackRate: 2.0,
+            updated_at: '2026-12-23T10:06:00.000Z',
+          });
+        } catch {
+          threw = true;
+        }
+        assertCondition(threw, 'Invalid savePolicyConfig() must throw');
+        assertCondition(
+          storage.getItem(STORAGE_KEYS.policy_config) === rawBefore,
+          'Raw stored policy_config must remain unchanged after failed save'
+        );
+        const after = database.getPolicyConfig();
+        assertCondition(
+          after.policy_version === savedValid.policy_version &&
+            after.maxNoResponseAttemptsBeforeDelegate === 3 &&
+            after.defaultLinguisticStrategyForRepeatSpeech === 'core_reduction',
+          'Saved valid policy values must remain intact after failed save'
+        );
+      }
+    );
+
+    // 15. getPolicyConfig() falls back to DEFAULT_ADAPTIVE_POLICY and repairs invalid/corrupt local storage (while supporting partial legacy objects)
+    await testCase(
+      '15. db.getPolicyConfig() falls back to DEFAULT_ADAPTIVE_POLICY and repairs corrupt/invalid local storage, while merging legacy partial policies',
+      async () => {
+        const { database, storage } = createDb();
+
+        const corruptPayloads = [
+          '{broken-json',
+          JSON.stringify([]),
+          JSON.stringify('string-value'),
+          JSON.stringify({
+            ...getDefaultPolicyDraft(),
+            maxNoResponseAttemptsBeforeDelegate: 0,
+          }),
+          JSON.stringify({
+            ...getDefaultPolicyDraft(),
+            defaultLinguisticStrategyForRepeatSpeech: 'rhythmic_cloze',
+          }),
+          JSON.stringify({
+            ...getDefaultPolicyDraft(),
+            recommendedSlowPlaybackRate: 0.5,
+          }),
+        ];
+
+        for (const payload of corruptPayloads) {
+          storage.setItem(STORAGE_KEYS.policy_config, payload);
+          const loaded = database.getPolicyConfig();
+          assertCondition(
+            loaded.policy_version === DEFAULT_ADAPTIVE_POLICY.policy_version &&
+              loaded.maxNoResponseAttemptsBeforeDelegate ===
+                DEFAULT_ADAPTIVE_POLICY.maxNoResponseAttemptsBeforeDelegate &&
+              loaded.defaultLinguisticStrategyForRepeatSpeech ===
+                DEFAULT_ADAPTIVE_POLICY.defaultLinguisticStrategyForRepeatSpeech &&
+              Number(loaded.recommendedSlowPlaybackRate.toFixed(2)) ===
+                Number(DEFAULT_ADAPTIVE_POLICY.recommendedSlowPlaybackRate.toFixed(2)),
+            `Expected corrupt payload ${payload} to fall back to DEFAULT_ADAPTIVE_POLICY`
+          );
+
+          const repairedRaw = storage.getItem(STORAGE_KEYS.policy_config);
+          assertCondition(Boolean(repairedRaw), 'Local storage must be repaired to default');
+          const repairedParsed = JSON.parse(repairedRaw!) as AdaptivePolicyConfig;
+          assertCondition(
+            repairedParsed.policy_version === DEFAULT_ADAPTIVE_POLICY.policy_version,
+            'Repaired local policy_config must match DEFAULT_ADAPTIVE_POLICY'
+          );
+        }
+
+        // Legacy partial config (missing newer fields) must still load cleanly with defaults merged
+        storage.setItem(
+          STORAGE_KEYS.policy_config,
+          JSON.stringify({
+            maxNoResponseAttemptsBeforeDelegate: 4,
+            updated_at: '2026-10-01T08:00:00.000Z',
+          })
+        );
+        const legacyLoaded = database.getPolicyConfig();
+        assertCondition(
+          legacyLoaded.maxNoResponseAttemptsBeforeDelegate === 4 &&
+            legacyLoaded.defaultLinguisticStrategyForRepeatSpeech ===
+              DEFAULT_ADAPTIVE_POLICY.defaultLinguisticStrategyForRepeatSpeech &&
+            legacyLoaded.allowRhythmicClozeForNonVerbal ===
+              DEFAULT_ADAPTIVE_POLICY.allowRhythmicClozeForNonVerbal &&
+            legacyLoaded.policy_version === computePolicyVersion(legacyLoaded),
+          'Legacy partial policy must fill missing fields from DEFAULT_ADAPTIVE_POLICY and pass validation'
+        );
+      }
+    );
+
+    // 16. importFullBackupJSON() rejects backup with invalid policy_config (and non-object policy_config)
+    await testCase(
+      '16. db.importFullBackupJSON() rejects backups with invalid policy_config and returns false',
+      async () => {
+        const { database } = createDb();
+        const invalidPolicyBackups = [
+          {
+            policy_config: {
+              ...getDefaultPolicyDraft(),
+              maxNoResponseAttemptsBeforeDelegate: 10,
+            },
+          },
+          {
+            policy_config: {
+              ...getDefaultPolicyDraft(),
+              defaultLinguisticStrategyForRepeatSpeech: 'rhythmic_cloze',
+            },
+          },
+          {
+            policy_config: {
+              ...getDefaultPolicyDraft(),
+              recommendedSlowPlaybackRate: 1.5,
+            },
+          },
+          { policy_config: null },
+          { policy_config: 'invalid' },
+          { policy_config: [] },
+        ];
+
+        for (const payload of invalidPolicyBackups) {
+          const ok = database.importFullBackupJSON(JSON.stringify(payload));
+          assertCondition(
+            ok === false,
+            `Expected importFullBackupJSON to return false for ${JSON.stringify(payload)}`
+          );
+        }
+      }
+    );
+
+    // 17. Failed backup import must NEVER partially import children, sessions, turns, or observations
+    await testCase(
+      '17. Failed backup import leaves children, sessions, turns, observations, and policy_config completely unchanged',
+      async () => {
+        const { database, storage } = createDb();
+
+        // Seed known existing state
+        const existingPolicy = database.savePolicyConfig({
+          ...getDefaultPolicyDraft(),
+          maxNoResponseAttemptsBeforeDelegate: 3,
+          defaultLinguisticStrategyForRepeatSpeech: 'binary_choice_phrasing',
+          updated_at: '2026-12-23T11:00:00.000Z',
+        });
+        const existingChildren = [{ ...SAMPLE_CHILD, child_id: 'CH-KEEP-1' }];
+        const existingSessions = [{ session_id: 'SES-KEEP-1' }];
+        const existingTurns = [{ turn_id: 'TRN-KEEP-1' }];
+        const existingObservations = [{ observation_id: 'OBS-KEEP-1' }];
+
+        storage.setItem(STORAGE_KEYS.children, JSON.stringify(existingChildren));
+        storage.setItem(STORAGE_KEYS.sessions, JSON.stringify(existingSessions));
+        storage.setItem(STORAGE_KEYS.turns, JSON.stringify(existingTurns));
+        storage.setItem(STORAGE_KEYS.observations, JSON.stringify(existingObservations));
+
+        const badBackup = {
+          app: 'ASMAE EDU-INCLUSION | أسماء',
+          policy_config: {
+            ...getDefaultPolicyDraft(),
+            defaultLinguisticStrategyForRepeatSpeech: 'rhythmic_cloze',
+          },
+          children: [{ ...SAMPLE_CHILD, child_id: 'CH-BAD-OVERWRITE' }],
+          sessions: [{ session_id: 'SES-BAD-OVERWRITE' }],
+          turns: [{ turn_id: 'TRN-BAD-OVERWRITE' }],
+          observations: [{ observation_id: 'OBS-BAD-OVERWRITE' }],
+          adaptive_traces: [{ trace_id: 'TRC-BAD-OVERWRITE' }],
+          system_events: [{ event_id: 'EVT-BAD-OVERWRITE' }],
+        };
+
+        const imported = database.importFullBackupJSON(JSON.stringify(badBackup));
+        assertCondition(imported === false, 'Bad backup must return false');
+
+        assertCondition(
+          database.getPolicyConfig().policy_version === existingPolicy.policy_version,
+          'Existing policy_config must remain unchanged on failed backup import'
+        );
+        assertCondition(
+          JSON.parse(storage.getItem(STORAGE_KEYS.children)!)[0].child_id === 'CH-KEEP-1',
+          'children must NOT be partially overwritten on failed backup import'
+        );
+        assertCondition(
+          JSON.parse(storage.getItem(STORAGE_KEYS.sessions)!)[0].session_id === 'SES-KEEP-1',
+          'sessions must NOT be partially overwritten on failed backup import'
+        );
+        assertCondition(
+          JSON.parse(storage.getItem(STORAGE_KEYS.turns)!)[0].turn_id === 'TRN-KEEP-1',
+          'turns must NOT be partially overwritten on failed backup import'
+        );
+        assertCondition(
+          JSON.parse(storage.getItem(STORAGE_KEYS.observations)!)[0].observation_id === 'OBS-KEEP-1',
+          'observations must NOT be partially overwritten on failed backup import'
+        );
+      }
+    );
+
+    // 18. Valid backup import with custom policy succeeds (and backup without policy_config remains compatible)
+    await testCase(
+      '18. Valid backup import with custom policy succeeds and recomputes policy_version, and backup without policy_config stays compatible',
+      async () => {
+        const { database, storage } = createDb();
+
+        const validBackup = {
+          app: 'ASMAE EDU-INCLUSION | أسماء',
+          policy_config: {
+            ...getDefaultPolicyDraft(),
+            policy_version: 'IGNORED-BACKUP-VERSION',
+            maxNoResponseAttemptsBeforeDelegate: 4,
+            defaultLinguisticStrategyForRepeatSpeech: 'core_reduction',
+            allowRhythmicClozeForNonVerbal: true,
+            recommendedSlowPlaybackRate: 0.88,
+            updated_at: '2026-12-23T11:30:00.000Z',
+          },
+          children: [{ ...SAMPLE_CHILD, child_id: 'CH-IMPORTED-1' }],
+          sessions: [{ session_id: 'SES-IMPORTED-1' }],
+        };
+
+        const imported = database.importFullBackupJSON(JSON.stringify(validBackup));
+        assertCondition(imported === true, 'Valid backup with custom policy must import successfully');
+
+        const loadedPolicy = database.getPolicyConfig();
+        assertCondition(
+          loadedPolicy.maxNoResponseAttemptsBeforeDelegate === 4 &&
+            loadedPolicy.defaultLinguisticStrategyForRepeatSpeech === 'core_reduction' &&
+            loadedPolicy.allowRhythmicClozeForNonVerbal === true &&
+            Number(loadedPolicy.recommendedSlowPlaybackRate.toFixed(2)) === 0.88 &&
+            loadedPolicy.policy_version !== 'IGNORED-BACKUP-VERSION' &&
+            loadedPolicy.policy_version === computePolicyVersion(loadedPolicy),
+          'Imported custom policy must persist with recomputed policy_version'
+        );
+        assertCondition(
+          JSON.parse(storage.getItem(STORAGE_KEYS.children)!)[0].child_id === 'CH-IMPORTED-1',
+          'Imported children must be written on valid backup'
+        );
+
+        // Legacy backup without policy_config must remain backward compatible and preserve current policy
+        const legacyBackupNoPolicy = {
+          app: 'ASMAE EDU-INCLUSION | أسماء',
+          children: [{ ...SAMPLE_CHILD, child_id: 'CH-LEGACY-NO-POLICY' }],
+        };
+        const legacyOk = database.importFullBackupJSON(
+          JSON.stringify(legacyBackupNoPolicy)
+        );
+        assertCondition(legacyOk === true, 'Backup without policy_config must still succeed');
+        assertCondition(
+          database.getPolicyConfig().policy_version === loadedPolicy.policy_version,
+          'Backup without policy_config must keep existing policy_config intact'
+        );
+        assertCondition(
+          JSON.parse(storage.getItem(STORAGE_KEYS.children)!)[0].child_id ===
+            'CH-LEGACY-NO-POLICY',
+          'Backup without policy_config must import children'
+        );
+      }
+    );
+
     assertCondition(
       fetchCallCount === 0,
       `Phase 3-C must make 0 fetch/Gemini calls, got ${fetchCallCount}`
