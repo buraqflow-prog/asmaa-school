@@ -3,9 +3,11 @@ import * as path from 'node:path';
 import { ACTIVITIES_CURRICULUM } from '../data/curriculum';
 import { ChildProfile, StepDefinition } from '../types';
 import {
+  INVALID_CHILD_FOR_SIMPLIFY_MESSAGE_AR,
   buildConstrainedSimplifyPayload,
   resolveV2SimplifyResponse,
   selectDeterministicV2Strategy,
+  validateChildLevelForSimplify,
 } from './simplifyRequestService';
 
 function assertCondition(condition: boolean, message: string): void {
@@ -399,6 +401,133 @@ async function runTests() {
         appSrc.includes('ملاحظة التغيير اللغوي') &&
           !appSrc.includes('الأساس العلمي للتبسيط التوليدي'),
         'App.tsx must replace «الأساس العلمي للتبسيط التوليدي» with «ملاحظة التغيير اللغوي»'
+      );
+    }
+  );
+
+  // 8. Verify no fabricated default language_level=1 for missing/invalid child or level
+  await testCase(
+    '8. validateChildLevelForSimplify and handleSimplifyWithGemini never invent language_level=1 and allow real-level fallback when only communication_mode is invalid',
+    async () => {
+      // Missing/blank child must be rejected with clear Arabic message
+      for (const badChild of [
+        null,
+        undefined,
+        { ...VISUAL_CHILD, child_id: '' },
+        { ...VISUAL_CHILD, child_id: '   ' },
+      ]) {
+        const res = validateChildLevelForSimplify(badChild);
+        assertCondition(
+          res.allowed === false &&
+            res.reason === 'missing_child' &&
+            res.messageAr === INVALID_CHILD_FOR_SIMPLIFY_MESSAGE_AR,
+          'Missing or blank child must return allowed=false (missing_child) with clear message'
+        );
+      }
+
+      // Invalid language_level values must be rejected without inventing 1
+      for (const badLevel of [0, 4, 1.5, NaN, null, undefined, '1']) {
+        const res = validateChildLevelForSimplify({
+          ...VISUAL_CHILD,
+          language_level: badLevel as unknown as ChildProfile['language_level'],
+        });
+        assertCondition(
+          res.allowed === false &&
+            res.reason === 'invalid_language_level' &&
+            res.messageAr === INVALID_CHILD_FOR_SIMPLIFY_MESSAGE_AR,
+          `Invalid language_level=${String(badLevel)} must return allowed=false (invalid_language_level)`
+        );
+      }
+
+      // Valid levels 1, 2, 3 must pass and preserve exact recorded value
+      for (const validLevel of [1, 2, 3] as const) {
+        const res = validateChildLevelForSimplify({
+          ...VISUAL_CHILD,
+          language_level: validLevel,
+        });
+        assertCondition(
+          res.allowed === true && res.languageLevel === validLevel,
+          `Valid language_level=${validLevel} must pass with exact value`
+        );
+      }
+
+      // Valid child + valid level (2) + invalid communication_mode:
+      // guard allows real level 2 for local fallback, while payload builder blocks Gemini
+      const validLevelBadModeChild: ChildProfile = {
+        ...VISUAL_CHILD,
+        language_level: 2,
+        communication_mode: 'invalid_mode' as ChildProfile['communication_mode'],
+      };
+      const guardRes = validateChildLevelForSimplify(validLevelBadModeChild);
+      assertCondition(
+        guardRes.allowed === true && guardRes.languageLevel === 2,
+        'Valid child with level=2 and invalid communication_mode must preserve real fallback level 2'
+      );
+      const builtBadMode = buildConstrainedSimplifyPayload({
+        activityId: 'greeting',
+        variation: GREETING_VARIATION.variationId,
+        step: GREETING_STEP_2,
+        originalPrompt: GREETING_STEP_2.defaultPrompt,
+        child: validLevelBadModeChild,
+        attemptIndex: 0,
+        previousPrompts: [],
+        activeSessionPolicy: { allowRhythmicClozeForNonVerbal: false },
+      });
+      assertCondition(
+        builtBadMode.ready === false &&
+          builtBadMode.reason === 'invalid_communication_mode',
+        'Invalid communication_mode must still skip Gemini when child and level are valid'
+      );
+
+      // Verify handleSimplifyWithGemini in src/App.tsx
+      const appSrc = fs.readFileSync(
+        path.resolve(process.cwd(), 'src/App.tsx'),
+        'utf8'
+      );
+      const startMarker = 'const handleSimplifyWithGemini = async () => {';
+      const endMarker = '// Guard helper before opening ResponseLogModal';
+      const startIdx = appSrc.indexOf(startMarker);
+      const endIdx = appSrc.indexOf(endMarker);
+      assertCondition(
+        startIdx !== -1 && endIdx > startIdx,
+        'Could not locate handleSimplifyWithGemini block in src/App.tsx'
+      );
+      const handlerSrc = appSrc.slice(startIdx, endIdx);
+
+      assertCondition(
+        !handlerSrc.includes('currentChild?.language_level || 1') &&
+          !handlerSrc.includes('|| 1'),
+        'handleSimplifyWithGemini must NOT contain fallback default || 1'
+      );
+
+      const guardIdx = handlerSrc.indexOf('validateChildLevelForSimplify(currentChild)');
+      const fallbackCallIdx = handlerSrc.indexOf('getVariedFallbackPrompt(');
+      const supportLevelIdx = handlerSrc.indexOf("setCurrentSupportLevel('تبسيط')");
+      const promptBeforeIdx = handlerSrc.indexOf('setOriginalPromptBeforeAI(');
+      const fetchIdx = handlerSrc.indexOf("fetch('/api/gemini/simplify'");
+      assertCondition(
+        guardIdx !== -1 &&
+          fallbackCallIdx > guardIdx &&
+          supportLevelIdx > guardIdx &&
+          promptBeforeIdx > guardIdx &&
+          fetchIdx > guardIdx,
+        'validateChildLevelForSimplify must run BEFORE fallback generation, prompt state mutations, and Gemini fetch'
+      );
+
+      const earlyReturnSection = handlerSrc.slice(guardIdx, fallbackCallIdx);
+      assertCondition(
+        earlyReturnSection.includes('setIsSimplifying(false)') &&
+          earlyReturnSection.includes('setStatusToast(childGuard.messageAr)') &&
+          earlyReturnSection.includes('return;'),
+        'Early invalid-child guard must reset isSimplifying=false, show clear toast, and return without changing current prompt'
+      );
+      assertCondition(
+        handlerSrc.includes('const fallbackLevel = childGuard.languageLevel;'),
+        'fallbackLevel must come strictly from childGuard.languageLevel'
+      );
+      assertCondition(
+        handlerSrc.includes('finally {\n      setIsSimplifying(false);\n    }'),
+        'handleSimplifyWithGemini must reset isSimplifying=false in finally block'
       );
     }
   );

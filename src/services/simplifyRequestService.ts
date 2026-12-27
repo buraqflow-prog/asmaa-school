@@ -92,6 +92,58 @@ export function hasValidChildForSimplify(
   return true;
 }
 
+export const INVALID_CHILD_FOR_SIMPLIFY_MESSAGE_AR =
+  'يرجى اختيار ملف طفل صالح ومستوى لغوي معتمد (1 أو 2 أو 3) قبل تبسيط التعليمة.';
+
+export type SimplifyChildGuardResult =
+  | {
+      allowed: true;
+      languageLevel: LanguageLevel;
+    }
+  | {
+      allowed: false;
+      reason: 'missing_child' | 'invalid_language_level';
+      messageAr: string;
+    };
+
+/**
+ * Validates that a real child profile with an official `language_level` (1, 2, or 3)
+ * exists before running either Gemini simplification or local fallback generation.
+ * Never fabricates a default language level.
+ */
+export function validateChildLevelForSimplify(
+  child: ChildProfile | null | undefined
+): SimplifyChildGuardResult {
+  if (
+    !child ||
+    typeof child.child_id !== 'string' ||
+    child.child_id.trim().length === 0
+  ) {
+    return {
+      allowed: false,
+      reason: 'missing_child',
+      messageAr: INVALID_CHILD_FOR_SIMPLIFY_MESSAGE_AR,
+    };
+  }
+
+  if (
+    child.language_level !== 1 &&
+    child.language_level !== 2 &&
+    child.language_level !== 3
+  ) {
+    return {
+      allowed: false,
+      reason: 'invalid_language_level',
+      messageAr: INVALID_CHILD_FOR_SIMPLIFY_MESSAGE_AR,
+    };
+  }
+
+  return {
+    allowed: true,
+    languageLevel: child.language_level,
+  };
+}
+
 /**
  * Deterministically selects one of the 4 approved V2.2 linguistic strategies
  * purely outside Gemini:

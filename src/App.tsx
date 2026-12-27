@@ -47,6 +47,7 @@ import {
 import {
   buildConstrainedSimplifyPayload,
   resolveV2SimplifyResponse,
+  validateChildLevelForSimplify,
 } from './services/simplifyRequestService';
 import { AsmaeAvatar } from './components/AsmaeAvatar';
 import { PecsCardIllustration } from './components/PecsCardIllustration';
@@ -461,6 +462,14 @@ export default function App() {
   // Button 2: ✨ تبسيط لغوي تكيفي (V2.2 Constrained Contract — Gemini Flash single call)
   const handleSimplifyWithGemini = async () => {
     if (isSimplifying) return;
+
+    const childGuard = validateChildLevelForSimplify(currentChild);
+    if (!childGuard.allowed) {
+      setIsSimplifying(false);
+      setStatusToast(childGuard.messageAr);
+      return;
+    }
+
     if (isMuted) {
       setIsMuted(false);
       speechService.setMuted(false);
@@ -475,9 +484,9 @@ export default function App() {
     const approvedCardLabels = currentStep.cards.map((c) => c.label);
     const historyToBlock = Array.from(new Set([...previousPrompts, currentPromptText]));
     const nextAttemptIdx = simplifyAttemptIndex;
-    const fallbackLevel = currentChild?.language_level || 1;
+    const fallbackLevel = childGuard.languageLevel;
 
-    // Prepare local safe fallback in case child data is incomplete, offline, or output rejected
+    // Prepare local safe fallback using ONLY the child's verified recorded language level
     const variedFallback = getVariedFallbackPrompt(
       selectedActivityId,
       currentStep.step_id,
