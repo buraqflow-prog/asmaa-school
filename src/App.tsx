@@ -198,6 +198,10 @@ export default function App() {
       setIsLoadingAudio(loading);
     });
 
+    const unsubSpeechError = speechService.onAudioError((message) => {
+      setStatusToast(message);
+    });
+
     (async () => {
       await db.checkConnectionAndSync();
       const loadedChildren = await db.getChildren();
@@ -218,6 +222,7 @@ export default function App() {
     return () => {
       unsubDb();
       unsubSpeech();
+      unsubSpeechError();
     };
   }, []);
 
