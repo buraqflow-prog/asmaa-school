@@ -671,7 +671,10 @@ export class DualSyncDatabase {
         let syncError: unknown = null;
 
         if (item.action === 'upsert') {
-          const { error } = await this.client.from(item.table).upsert(item.payload);
+          const pkField = item.primaryKey || TABLE_PRIMARY_KEYS[item.table];
+          const { error } = await this.client
+            .from(item.table)
+            .upsert(item.payload, { onConflict: pkField });
           syncError = error;
         } else if (item.action === 'delete') {
           const pkField = item.primaryKey || TABLE_PRIMARY_KEYS[item.table];

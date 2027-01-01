@@ -696,7 +696,7 @@ export const ProfilesAndSettingsView: React.FC<ProfilesAndSettingsViewProps> = (
               ) : null}
             </div>
             <p className="text-xs text-slate-600">
-              المزوّد الافتراضي للتطبيق (Claude Haiku 5.5) يعمل عبر الخادم فقط باستخدام مفتاح <span className="font-mono-num">ANTHROPIC_API_KEY</span>.
+              المزوّد الافتراضي للتطبيق (Claude Sonnet 5.6) يعمل عبر الخادم فقط باستخدام مفتاح <span className="font-mono-num">ANTHROPIC_API_KEY</span>.
             </p>
             <span className="text-[11px] text-slate-500 font-mono-num">
               Model:{' '}

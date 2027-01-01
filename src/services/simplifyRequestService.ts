@@ -44,7 +44,7 @@ export type AIProviderId = 'anthropic' | 'gemini';
 
 export const DEFAULT_AI_PROVIDER: AIProviderId = 'anthropic';
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
-export const DEFAULT_CLAUDE_MODEL = 'claude-haiku-5-5';
+export const DEFAULT_CLAUDE_MODEL = 'claude-sonnet-5-6';
 
 export const ALLOWED_GEMINI_MODELS = [DEFAULT_GEMINI_MODEL] as const;
 export const ALLOWED_CLAUDE_MODELS = [
@@ -58,14 +58,14 @@ export const CLAUDE_MODEL_OPTIONS: ReadonlyArray<{
   description: string;
 }> = [
   {
-    id: 'claude-haiku-5-5',
-    name: 'Claude Haiku 5.5',
-    description: 'النموذج الافتراضي للتبسيط اللغوي — سريع وخفيف للتفاعل اللحظي',
-  },
-  {
     id: 'claude-sonnet-5-6',
     name: 'Claude Sonnet 5.6',
-    description: 'قدرة لغوية أعلى لصياغات تعليمية دقيقة ومضبوطة',
+    description: 'النموذج الافتراضي للتبسيط اللغوي — قدرة لغوية أعلى لصياغات تعليمية دقيقة ومضبوطة',
+  },
+  {
+    id: 'claude-haiku-5-5',
+    name: 'Claude Haiku 5.5',
+    description: 'خيار بديل سريع وخفيف للتفاعل اللحظي',
   },
 ] as const;
 
@@ -73,6 +73,7 @@ export const AI_PROVIDER_STORAGE_KEYS = {
   provider: 'ASMAE_AI_PROVIDER',
   model: 'ASMAE_AI_MODEL',
   migratedToAnthropicDefaultV1: 'ASMAE_AI_DEFAULT_ANTHROPIC_MIGRATED_V1',
+  migratedToSonnetDefaultV2: 'ASMAE_AI_DEFAULT_SONNET_MIGRATED_V2',
 } as const;
 
 export interface AIProviderConfig {
@@ -121,18 +122,23 @@ export function getSavedAIProviderConfig(): AIProviderConfig {
   try {
     const savedProvider = window.localStorage.getItem(AI_PROVIDER_STORAGE_KEYS.provider);
     const savedModel = window.localStorage.getItem(AI_PROVIDER_STORAGE_KEYS.model);
-    const migrated = window.localStorage.getItem(
+    const migratedV1 = window.localStorage.getItem(
       AI_PROVIDER_STORAGE_KEYS.migratedToAnthropicDefaultV1
     );
+    const migratedV2 = window.localStorage.getItem(
+      AI_PROVIDER_STORAGE_KEYS.migratedToSonnetDefaultV2
+    );
 
-    // One-time migration: convert old default Gemini selection (or empty/legacy state)
-    // to Anthropic Claude Haiku 5.5, while keeping an explicit prior Claude Sonnet choice.
-    if (migrated !== '1') {
-      const migratedConfig: AIProviderConfig =
-        (savedProvider === 'claude' || savedProvider === 'anthropic') &&
-        savedModel === 'claude-sonnet-5-6'
-          ? { provider: 'anthropic', model: 'claude-sonnet-5-6' }
-          : { provider: DEFAULT_AI_PROVIDER, model: DEFAULT_CLAUDE_MODEL };
+    // One-time migration to Claude Sonnet 5.6 as the default model:
+    // - Fresh install or pre-v1 old Gemini default -> anthropic / claude-sonnet-5-6
+    // - Prior v1 default (anthropic / claude-haiku-5-5) -> anthropic / claude-sonnet-5-6
+    // - Explicit manual Gemini choice made AFTER v1 migration -> preserved
+    if (migratedV2 !== '1') {
+      const keepManualGemini =
+        migratedV1 === '1' && savedProvider === 'gemini';
+      const migratedConfig: AIProviderConfig = keepManualGemini
+        ? { provider: 'gemini', model: DEFAULT_GEMINI_MODEL }
+        : { provider: DEFAULT_AI_PROVIDER, model: DEFAULT_CLAUDE_MODEL };
 
       window.localStorage.setItem(
         AI_PROVIDER_STORAGE_KEYS.provider,
@@ -144,6 +150,10 @@ export function getSavedAIProviderConfig(): AIProviderConfig {
       );
       window.localStorage.setItem(
         AI_PROVIDER_STORAGE_KEYS.migratedToAnthropicDefaultV1,
+        '1'
+      );
+      window.localStorage.setItem(
+        AI_PROVIDER_STORAGE_KEYS.migratedToSonnetDefaultV2,
         '1'
       );
       return migratedConfig;
@@ -170,6 +180,10 @@ export function saveAIProviderConfig(config: AIProviderConfig): AIProviderConfig
       window.localStorage.setItem(AI_PROVIDER_STORAGE_KEYS.model, normalized.model);
       window.localStorage.setItem(
         AI_PROVIDER_STORAGE_KEYS.migratedToAnthropicDefaultV1,
+        '1'
+      );
+      window.localStorage.setItem(
+        AI_PROVIDER_STORAGE_KEYS.migratedToSonnetDefaultV2,
         '1'
       );
     } catch {

@@ -543,15 +543,15 @@ async function runTests() {
     }
   );
 
-  // 9. AI provider default (Anthropic Claude Haiku 5.5), one-time migration, persistence, missing-key notice, and no frontend key/SDK
+  // 9. AI provider default (Anthropic Claude Sonnet 5.6), one-time migration, persistence, missing-key notice, and no frontend key/SDK
   await testCase(
-    '9. AI provider defaults to Anthropic Claude Haiku 5.5, migrates old Gemini default once, persists manual Gemini/Sonnet choices, and keeps Anthropic SDK/keys out of frontend files',
+    '9. AI provider defaults to Anthropic Claude Sonnet 5.6, migrates old defaults once, persists manual Gemini/Haiku choices, and keeps Anthropic SDK/keys out of frontend files',
     async () => {
       assertCondition(
         DEFAULT_AI_PROVIDER === 'anthropic' &&
-          DEFAULT_CLAUDE_MODEL === 'claude-haiku-5-5' &&
+          DEFAULT_CLAUDE_MODEL === 'claude-sonnet-5-6' &&
           DEFAULT_GEMINI_MODEL === 'gemini-3.8-flash',
-        'Defaults must be Anthropic (claude-haiku-5-5) and Gemini model must stay gemini-3.8-flash'
+        'Defaults must be Anthropic (claude-sonnet-5-6) and Gemini model must stay gemini-3.8-flash'
       );
 
       const store = new Map<string, string>();
@@ -566,78 +566,81 @@ async function runTests() {
       };
 
       try {
-        // Fresh install -> Anthropic Claude Haiku 5.5 default
+        // Fresh install -> Anthropic Claude Sonnet 5.6 default
         const initial = getSavedAIProviderConfig();
         assertCondition(
           initial.provider === 'anthropic' &&
-            initial.model === 'claude-haiku-5-5' &&
-            store.get(AI_PROVIDER_STORAGE_KEYS.migratedToAnthropicDefaultV1) === '1',
-          `Fresh provider config must default to Anthropic Claude Haiku 5.5, got ${JSON.stringify(initial)}`
+            initial.model === 'claude-sonnet-5-6' &&
+            store.get(AI_PROVIDER_STORAGE_KEYS.migratedToSonnetDefaultV2) === '1',
+          `Fresh provider config must default to Anthropic Claude Sonnet 5.6, got ${JSON.stringify(initial)}`
         );
 
-        // One-time migration: simulate upgrade from old Gemini default (no migration flag)
+        // One-time migration from pre-v1 old Gemini default -> Sonnet 5.6
         store.clear();
         store.set(AI_PROVIDER_STORAGE_KEYS.provider, 'gemini');
         store.set(AI_PROVIDER_STORAGE_KEYS.model, 'gemini-3.8-flash');
-        const migratedFromGemini = getSavedAIProviderConfig();
+        const migratedFromOldGemini = getSavedAIProviderConfig();
         assertCondition(
-          migratedFromGemini.provider === 'anthropic' &&
-            migratedFromGemini.model === 'claude-haiku-5-5' &&
-            store.get(AI_PROVIDER_STORAGE_KEYS.provider) === 'anthropic' &&
-            store.get(AI_PROVIDER_STORAGE_KEYS.model) === 'claude-haiku-5-5' &&
-            store.get(AI_PROVIDER_STORAGE_KEYS.migratedToAnthropicDefaultV1) === '1',
-          `One-time migration must convert old Gemini default to Anthropic Haiku 5.5, got ${JSON.stringify(migratedFromGemini)}`
+          migratedFromOldGemini.provider === 'anthropic' &&
+            migratedFromOldGemini.model === 'claude-sonnet-5-6' &&
+            store.get(AI_PROVIDER_STORAGE_KEYS.migratedToSonnetDefaultV2) === '1',
+          `Old pre-v1 Gemini default must migrate to Anthropic Sonnet 5.6, got ${JSON.stringify(migratedFromOldGemini)}`
         );
 
-        // After migration, manual selection of Gemini MUST be preserved on reload
-        saveAIProviderConfig({ provider: 'gemini', model: 'gemini-3.8-flash' });
-        const reloadedGemini = getSavedAIProviderConfig();
+        // One-time migration from v1 Haiku default -> Sonnet 5.6
+        store.clear();
+        store.set(AI_PROVIDER_STORAGE_KEYS.migratedToAnthropicDefaultV1, '1');
+        store.set(AI_PROVIDER_STORAGE_KEYS.provider, 'anthropic');
+        store.set(AI_PROVIDER_STORAGE_KEYS.model, 'claude-haiku-5-5');
+        const migratedFromHaiku = getSavedAIProviderConfig();
         assertCondition(
-          reloadedGemini.provider === 'gemini' &&
-            reloadedGemini.model === 'gemini-3.8-flash',
-          `Manual Gemini selection after migration must persist on reload, got ${JSON.stringify(reloadedGemini)}`
+          migratedFromHaiku.provider === 'anthropic' &&
+            migratedFromHaiku.model === 'claude-sonnet-5-6' &&
+            store.get(AI_PROVIDER_STORAGE_KEYS.migratedToSonnetDefaultV2) === '1',
+          `Previous v1 Haiku default must migrate to Anthropic Sonnet 5.6, got ${JSON.stringify(migratedFromHaiku)}`
         );
 
-        // Save Anthropic with unknown model -> normalized to claude-haiku-5-5
+        // Explicit manual Gemini choice made AFTER v1 migration is preserved during v2 migration
+        store.clear();
+        store.set(AI_PROVIDER_STORAGE_KEYS.migratedToAnthropicDefaultV1, '1');
+        store.set(AI_PROVIDER_STORAGE_KEYS.provider, 'gemini');
+        store.set(AI_PROVIDER_STORAGE_KEYS.model, 'gemini-3.8-flash');
+        const preservedManualGemini = getSavedAIProviderConfig();
+        assertCondition(
+          preservedManualGemini.provider === 'gemini' &&
+            preservedManualGemini.model === 'gemini-3.8-flash',
+          `Manual Gemini selection after v1 must be preserved, got ${JSON.stringify(preservedManualGemini)}`
+        );
+
+        // Save Anthropic with unknown model -> normalized to claude-sonnet-5-6
         const savedClaudeDefault = saveAIProviderConfig({
           provider: 'anthropic',
           model: 'unknown-model',
         });
         assertCondition(
           savedClaudeDefault.provider === 'anthropic' &&
-            savedClaudeDefault.model === 'claude-haiku-5-5',
-          'Anthropic without valid model must default to claude-haiku-5-5'
+            savedClaudeDefault.model === 'claude-sonnet-5-6',
+          'Anthropic without valid model must default to claude-sonnet-5-6'
         );
 
-        // Save Claude Sonnet -> persists after reload
-        saveAIProviderConfig({ provider: 'anthropic', model: 'claude-sonnet-5-6' });
-        const reloaded = getSavedAIProviderConfig();
+        // After v2 migration, manual selection of Haiku MUST persist on reload
+        saveAIProviderConfig({ provider: 'anthropic', model: 'claude-haiku-5-5' });
+        const reloadedHaiku = getSavedAIProviderConfig();
         assertCondition(
-          reloaded.provider === 'anthropic' &&
-            reloaded.model === 'claude-sonnet-5-6' &&
+          reloadedHaiku.provider === 'anthropic' &&
+            reloadedHaiku.model === 'claude-haiku-5-5' &&
             store.get(AI_PROVIDER_STORAGE_KEYS.provider) === 'anthropic' &&
-            store.get(AI_PROVIDER_STORAGE_KEYS.model) === 'claude-sonnet-5-6',
-          `Claude Sonnet selection must persist in localStorage, got ${JSON.stringify(reloaded)}`
+            store.get(AI_PROVIDER_STORAGE_KEYS.model) === 'claude-haiku-5-5',
+          `Manual Claude Haiku selection must persist in localStorage, got ${JSON.stringify(reloadedHaiku)}`
         );
 
-        // Legacy stored 'claude' + Sonnet before migration preserves Sonnet normalized to 'anthropic'
-        store.clear();
-        store.set(AI_PROVIDER_STORAGE_KEYS.provider, 'claude');
-        store.set(AI_PROVIDER_STORAGE_KEYS.model, 'claude-sonnet-5-6');
-        const migratedLegacySonnet = getSavedAIProviderConfig();
-        assertCondition(
-          migratedLegacySonnet.provider === 'anthropic' &&
-            migratedLegacySonnet.model === 'claude-sonnet-5-6',
-          'Prior explicit Claude Sonnet choice must migrate cleanly to provider=anthropic without dropping Sonnet'
-        );
-
-        // Invalid stored provider after migration falls back to Anthropic Haiku default
+        // Invalid stored provider after migration falls back to Anthropic Sonnet default
         store.set(AI_PROVIDER_STORAGE_KEYS.provider, 'invalid-provider');
         const normalizedInvalid = getSavedAIProviderConfig();
         assertCondition(
           normalizedInvalid.provider === 'anthropic' &&
-            normalizedInvalid.model === 'claude-haiku-5-5',
-          'Invalid stored provider must normalize back to Anthropic Haiku default'
+            normalizedInvalid.model === 'claude-sonnet-5-6',
+          'Invalid stored provider must normalize back to Anthropic Sonnet default'
         );
 
         // Payload includes provider and model
@@ -672,7 +675,7 @@ async function runTests() {
           linguisticChangeNote: 'صياغة احتياطية.',
           source: 'fallback_safe',
           provider: 'anthropic',
-          model: 'claude-haiku-5-5',
+          model: 'claude-sonnet-5-6',
           fallbackReason: 'missing_anthropic_key',
           message: 'مفتاح Anthropic Claude غير مضبوط.',
         },
@@ -684,7 +687,7 @@ async function runTests() {
       });
       assertCondition(
         resolvedMissingKey.provider === 'anthropic' &&
-          resolvedMissingKey.model === 'claude-haiku-5-5' &&
+          resolvedMissingKey.model === 'claude-sonnet-5-6' &&
           resolvedMissingKey.fallbackReason === 'missing_anthropic_key' &&
           resolvedMissingKey.serverMessage === 'مفتاح Anthropic Claude غير مضبوط.',
         'resolveV2SimplifyResponse must forward provider, model, fallbackReason, and serverMessage'
@@ -715,14 +718,14 @@ async function runTests() {
           claudeModelIds.includes('claude-sonnet-5-6') &&
           settingsSrc.includes('محرك التبسيط اللغوي — AI Provider') &&
           settingsSrc.includes('CLAUDE_MODEL_OPTIONS'),
-        'ProfilesAndSettingsView must render the AI Provider section with Haiku 5.5 and Sonnet 5.6'
+        'ProfilesAndSettingsView must render the AI Provider section with Sonnet 5.6 and Haiku 5.5'
       );
     }
   );
 
-  // 10. Classroom direct model switcher: labels, routing, persistence, sync, and missing-key block
+  // 10. Classroom direct model switcher: defaults to Sonnet, labels, routing, persistence, sync, and missing-key block
   await testCase(
-    '10. Classroom model switcher defaults to Claude Haiku, maps short labels, updates next payload immediately, persists manual Gemini/Sonnet choices, stays synced with Settings, and blocks switching to Claude when key is missing',
+    '10. Classroom model switcher defaults to Claude Sonnet, maps short labels, updates next payload immediately, persists manual Gemini/Haiku choices, stays synced with Settings, and blocks switching to Claude when key is missing',
     async () => {
       // Short labels required in classroom UI
       assertCondition(
@@ -747,15 +750,15 @@ async function runTests() {
       };
 
       try {
-        // Default on first open is Anthropic Claude Haiku
+        // Default on first open is Anthropic Claude Sonnet
         let activeConfig = getSavedAIProviderConfig();
         assertCondition(
           activeConfig.provider === 'anthropic' &&
-            activeConfig.model === DEFAULT_CLAUDE_MODEL,
-          'First open must default to Claude Haiku (anthropic/claude-haiku-5-5)'
+            activeConfig.model === 'claude-sonnet-5-6',
+          'First open must default to Claude Sonnet (anthropic/claude-sonnet-5-6)'
         );
 
-        // Default simplify payload routes to Anthropic (not Gemini)
+        // Default simplify payload routes to Anthropic Claude Sonnet
         const defaultPayload = buildConstrainedSimplifyPayload({
           activityId: 'greeting',
           variation: GREETING_VARIATION.variationId,
@@ -770,8 +773,8 @@ async function runTests() {
         assertCondition(
           defaultPayload.ready &&
             defaultPayload.payload.provider === 'anthropic' &&
-            defaultPayload.payload.model === 'claude-haiku-5-5',
-          'Default simplify payload must go to anthropic/claude-haiku-5-5'
+            defaultPayload.payload.model === 'claude-sonnet-5-6',
+          'Default simplify payload must go to anthropic/claude-sonnet-5-6'
         );
 
         // Manual switch to Gemini succeeds and persists after reload
@@ -789,20 +792,20 @@ async function runTests() {
         );
 
         // Blocking Claude activation when claudeConfigured is false keeps Gemini active & persisted
-        const blockedHaiku = selectAIProviderConfigWithAvailability(
-          { provider: 'anthropic', model: 'claude-haiku-5-5' },
+        const blockedSonnet = selectAIProviderConfigWithAvailability(
+          { provider: 'anthropic', model: 'claude-sonnet-5-6' },
           { geminiConfigured: true, claudeConfigured: false }
         );
         assertCondition(
-          blockedHaiku.ok === false &&
-            blockedHaiku.error === CLAUDE_KEY_MISSING_SELECTION_ALERT_AR &&
+          blockedSonnet.ok === false &&
+            blockedSonnet.error === CLAUDE_KEY_MISSING_SELECTION_ALERT_AR &&
             getSavedAIProviderConfig().provider === 'gemini',
           'Claude activation must be blocked with a clear Arabic alert when ANTHROPIC_API_KEY is missing'
         );
 
         // Also block when availability has not loaded (null)
         const blockedUnknown = selectAIProviderConfigWithAvailability(
-          { provider: 'anthropic', model: 'claude-sonnet-5-6' },
+          { provider: 'anthropic', model: 'claude-haiku-5-5' },
           null
         );
         assertCondition(
@@ -810,15 +813,15 @@ async function runTests() {
           'Claude must not be re-activated before server confirms claudeConfigured=true'
         );
 
-        // When claudeConfigured=true, switch to Claude Sonnet -> reflected immediately & persists after reload
-        const switchedSonnet = selectAIProviderConfigWithAvailability(
-          { provider: 'anthropic', model: 'claude-sonnet-5-6' },
+        // When claudeConfigured=true, switch to Claude Haiku -> reflected immediately & persists after reload
+        const switchedHaiku = selectAIProviderConfigWithAvailability(
+          { provider: 'anthropic', model: 'claude-haiku-5-5' },
           { geminiConfigured: true, claudeConfigured: true }
         );
-        assertCondition(switchedSonnet.ok === true, 'Sonnet selection must succeed when configured');
-        if (switchedSonnet.ok) activeConfig = switchedSonnet.config;
+        assertCondition(switchedHaiku.ok === true, 'Haiku selection must succeed when configured');
+        if (switchedHaiku.ok) activeConfig = switchedHaiku.config;
 
-        const payloadSonnet = buildConstrainedSimplifyPayload({
+        const payloadHaiku = buildConstrainedSimplifyPayload({
           activityId: 'greeting',
           variation: GREETING_VARIATION.variationId,
           step: GREETING_STEP_2,
@@ -830,17 +833,17 @@ async function runTests() {
           providerConfig: activeConfig,
         });
         assertCondition(
-          payloadSonnet.ready &&
-            payloadSonnet.payload.provider === 'anthropic' &&
-            payloadSonnet.payload.model === 'claude-sonnet-5-6',
-          'Next simplify payload must immediately use anthropic/claude-sonnet-5-6'
+          payloadHaiku.ready &&
+            payloadHaiku.payload.provider === 'anthropic' &&
+            payloadHaiku.payload.model === 'claude-haiku-5-5',
+          'Next simplify payload must immediately use anthropic/claude-haiku-5-5'
         );
 
-        const reloadedSonnet = getSavedAIProviderConfig();
+        const reloadedHaiku = getSavedAIProviderConfig();
         assertCondition(
-          reloadedSonnet.provider === 'anthropic' &&
-            reloadedSonnet.model === 'claude-sonnet-5-6',
-          'Claude Sonnet selection must persist in localStorage after reload'
+          reloadedHaiku.provider === 'anthropic' &&
+            reloadedHaiku.model === 'claude-haiku-5-5',
+          'Claude Haiku manual selection must persist in localStorage after reload'
         );
       } finally {
         (globalThis as { window?: unknown }).window = prevWindow;

@@ -17,6 +17,7 @@ import {
   STORAGE_KEYS,
   StorageLike,
   SUPABASE_ADAPTIVE_MIGRATION_SQL,
+  TABLE_PRIMARY_KEYS,
 } from './database';
 
 function assertCondition(condition: boolean, message: string): void {
@@ -45,12 +46,19 @@ type MockMode =
   | 'missing_column'
   | 'schema_data_error';
 
+interface UpsertCallRecord {
+  table: string;
+  payload: Record<string, unknown>;
+  options?: { onConflict?: string };
+}
+
 interface MockSupabaseController {
   client: SupabaseClient;
   setMode(mode: MockMode): void;
   setTableMode(table: string, mode: MockMode): void;
   remoteStore: Record<string, Array<Record<string, unknown>>>;
   callCounts: Record<string, number>;
+  upsertCalls: UpsertCallRecord[];
 }
 
 function createMockSupabase(initialMode: MockMode = 'online_ok'): MockSupabaseController {
@@ -65,6 +73,7 @@ function createMockSupabase(initialMode: MockMode = 'online_ok'): MockSupabaseCo
     adaptive_traces: [],
   };
   const callCounts: Record<string, number> = {};
+  const upsertCalls: UpsertCallRecord[] = [];
 
   function getEffectiveMode(table: string): MockMode {
     return tableModes[table] || globalMode;
@@ -122,7 +131,11 @@ function createMockSupabase(initialMode: MockMode = 'online_ok'): MockSupabaseCo
       callCounts[table] = (callCounts[table] || 0) + 1;
       const mode = getEffectiveMode(table);
 
-      const upsertOrInsert = async (payload: Record<string, unknown>) => {
+      const upsertOrInsert = async (
+        payload: Record<string, unknown>,
+        options?: { onConflict?: string }
+      ) => {
+        upsertCalls.push({ table, payload, options });
         if (
           mode === 'missing_column' &&
           table === 'sessions' &&
@@ -135,9 +148,16 @@ function createMockSupabase(initialMode: MockMode = 'online_ok'): MockSupabaseCo
         }
 
         const list = remoteStore[table] || (remoteStore[table] = []);
-        const pk = getPrimaryKeyField(table);
+        // Simulate real Supabase observations table where legacy PK is `obs_id`
+        // unless `onConflict: 'observation_id'` is explicitly supplied.
+        const pk =
+          options?.onConflict ||
+          (table === 'observations' ? 'obs_id' : getPrimaryKeyField(table));
         const pkVal = payload[pk];
-        const idx = list.findIndex((r) => r[pk] === pkVal);
+        const idx =
+          pkVal !== undefined && pkVal !== null
+            ? list.findIndex((r) => r[pk] === pkVal)
+            : -1;
         if (idx >= 0) {
           list[idx] = { ...list[idx], ...payload };
         } else {
@@ -214,6 +234,7 @@ function createMockSupabase(initialMode: MockMode = 'online_ok'): MockSupabaseCo
     },
     remoteStore,
     callCounts,
+    upsertCalls,
   };
 }
 
@@ -850,6 +871,184 @@ export async function runPhase2ATests(): Promise<{ passed: number; results: stri
     assertCondition(
       missingResult === null && localAfterMissing.length === countBeforeMissing,
       'updateParentTraceOutcome must return null and never create a dummy record when parent turn_id does not exist'
+    );
+  });
+
+  // 13. التحقق من تمرير onConflict الصحيح لكل جدول في flushSyncQueue ومنع تكرار observations
+  await test('13. تمرير onConflict الصحيح لكل الجداول في flushSyncQueue ومنع تكرار observations عند إعادة المزامنة', async () => {
+    const expectedKeys = {
+      children: 'child_id',
+      sessions: 'session_id',
+      turns: 'turn_id',
+      observations: 'observation_id',
+      system_events: 'event_id',
+      adaptive_traces: 'trace_id',
+    } as const;
+
+    for (const [table, key] of Object.entries(expectedKeys)) {
+      assertCondition(
+        TABLE_PRIMARY_KEYS[table as keyof typeof expectedKeys] === key,
+        `TABLE_PRIMARY_KEYS.${table} must be '${key}', got '${TABLE_PRIMARY_KEYS[table as keyof typeof expectedKeys]}'`
+      );
+    }
+
+    const storage = new MockStorage();
+    const mockSupa = createMockSupabase('online_ok');
+    const dbInstance = new DualSyncDatabase({
+      client: mockSupa.client,
+      storage,
+    });
+
+    // Seed pending upsert queue items for all 6 tables WITHOUT explicit primaryKey
+    // (verifies fallback to TABLE_PRIMARY_KEYS[item.table])
+    const seededQueue = [
+      {
+        id: 'Q-CH',
+        table: 'children',
+        action: 'upsert',
+        recordId: 'CH-OC-1',
+        payload: { child_id: 'CH-OC-1', alias: 'أمين' },
+        retryCount: 0,
+        status: 'pending_retry',
+        queuedAt: '2027-01-01T10:00:00.000Z',
+      },
+      {
+        id: 'Q-SES',
+        table: 'sessions',
+        action: 'upsert',
+        recordId: 'SES-OC-1',
+        payload: { session_id: 'SES-OC-1', status: 'active' },
+        retryCount: 0,
+        status: 'pending_retry',
+        queuedAt: '2027-01-01T10:00:01.000Z',
+      },
+      {
+        id: 'Q-TRN',
+        table: 'turns',
+        action: 'upsert',
+        recordId: 'TRN-OC-1',
+        payload: { turn_id: 'TRN-OC-1', session_id: 'SES-OC-1' },
+        retryCount: 0,
+        status: 'pending_retry',
+        queuedAt: '2027-01-01T10:00:02.000Z',
+      },
+      {
+        id: 'Q-OBS',
+        table: 'observations',
+        action: 'upsert',
+        recordId: 'OBS-OC-1',
+        payload: {
+          obs_id: 'LEGACY-OBS-A',
+          observation_id: 'OBS-OC-1',
+          notes: 'المحاولة الأولى',
+        },
+        retryCount: 0,
+        status: 'pending_retry',
+        queuedAt: '2027-01-01T10:00:03.000Z',
+      },
+      {
+        id: 'Q-EVT',
+        table: 'system_events',
+        action: 'upsert',
+        recordId: 'EVT-OC-1',
+        payload: { event_id: 'EVT-OC-1', event_type: 'INFO' },
+        retryCount: 0,
+        status: 'pending_retry',
+        queuedAt: '2027-01-01T10:00:04.000Z',
+      },
+      {
+        id: 'Q-TRC',
+        table: 'adaptive_traces',
+        action: 'upsert',
+        recordId: 'TRC-OC-1',
+        payload: { trace_id: 'TRC-OC-1', turn_id: 'TRN-OC-1' },
+        retryCount: 0,
+        status: 'pending_retry',
+        queuedAt: '2027-01-01T10:00:05.000Z',
+      },
+    ];
+    storage.setItem(STORAGE_KEYS.sync_queue, JSON.stringify(seededQueue));
+
+    const remainingFirst = await dbInstance.flushSyncQueue();
+    assertCondition(remainingFirst.length === 0, 'All 6 queued items must succeed when online');
+
+    for (const [table, expectedKey] of Object.entries(expectedKeys)) {
+      const call = mockSupa.upsertCalls.find((c) => c.table === table);
+      assertCondition(
+        Boolean(call) && call!.options?.onConflict === expectedKey,
+        `Expected ${table}.upsert to be called with { onConflict: '${expectedKey}' }, got ${JSON.stringify(call?.options)}`
+      );
+    }
+
+    // Retry the SAME observation_id with a different legacy obs_id and updated notes
+    // -> must update the existing record in place without creating a duplicate row
+    storage.setItem(
+      STORAGE_KEYS.sync_queue,
+      JSON.stringify([
+        {
+          id: 'Q-OBS-RETRY',
+          table: 'observations',
+          action: 'upsert',
+          recordId: 'OBS-OC-1',
+          primaryKey: 'observation_id',
+          payload: {
+            obs_id: 'LEGACY-OBS-B',
+            observation_id: 'OBS-OC-1',
+            notes: 'تحديث بعد إعادة المزامنة',
+          },
+          retryCount: 1,
+          status: 'pending_retry',
+          queuedAt: '2027-01-01T10:01:00.000Z',
+        },
+      ])
+    );
+
+    const remainingRetry = await dbInstance.flushSyncQueue();
+    assertCondition(remainingRetry.length === 0, 'Retried observation must succeed when online');
+    assertCondition(
+      mockSupa.remoteStore['observations'].length === 1 &&
+        mockSupa.remoteStore['observations'][0].observation_id === 'OBS-OC-1' &&
+        mockSupa.remoteStore['observations'][0].notes === 'تحديث بعد إعادة المزامنة',
+      `Retrying same observation_id must not create duplicates; got ${JSON.stringify(mockSupa.remoteStore['observations'])}`
+    );
+
+    // Failed observation upsert must stay in sync_queue with classified error details
+    mockSupa.setTableMode('observations', 'schema_data_error');
+    storage.setItem(
+      STORAGE_KEYS.sync_queue,
+      JSON.stringify([
+        {
+          id: 'Q-OBS-FAIL',
+          table: 'observations',
+          action: 'upsert',
+          recordId: 'OBS-OC-FAIL',
+          payload: {
+            observation_id: 'OBS-OC-FAIL',
+            notes: 'بيانات غير متوافقة',
+          },
+          retryCount: 0,
+          status: 'pending_retry',
+          queuedAt: '2027-01-01T10:02:00.000Z',
+        },
+      ])
+    );
+
+    const remainingFail = await dbInstance.flushSyncQueue();
+    assertCondition(
+      remainingFail.length === 1 &&
+        remainingFail[0].recordId === 'OBS-OC-FAIL' &&
+        remainingFail[0].retryCount === 1 &&
+        remainingFail[0].status === 'blocked_schema_or_data' &&
+        remainingFail[0].lastErrorCategory === 'schema_or_data_error' &&
+        Boolean(remainingFail[0].lastErrorMessage),
+      `Failed observation upsert must be retained with error classification and message, got ${JSON.stringify(remainingFail)}`
+    );
+
+    const failedCall = mockSupa.upsertCalls[mockSupa.upsertCalls.length - 1];
+    assertCondition(
+      failedCall.table === 'observations' &&
+        failedCall.options?.onConflict === 'observation_id',
+      `Failed observation upsert must still pass { onConflict: 'observation_id' }, got ${JSON.stringify(failedCall)}`
     );
   });
 

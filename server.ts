@@ -133,7 +133,7 @@ export function getGenAIClient(): GenAIClientLike | null {
 
 export type AIProviderId = 'anthropic' | 'gemini';
 export const DEFAULT_AI_PROVIDER: AIProviderId = 'anthropic';
-export const DEFAULT_CLAUDE_MODEL = 'claude-haiku-5-5';
+export const DEFAULT_CLAUDE_MODEL = 'claude-sonnet-5-6';
 export const ALLOWED_GEMINI_MODELS = ['gemini-3.8-flash'] as const;
 export const ALLOWED_CLAUDE_MODELS = [
   'claude-haiku-5-5',
@@ -742,7 +742,7 @@ export function validateConstrainedSimplifyRequest(
     : [];
 
   // Strict AI provider and model allowlist validation (never trust unvalidated client model IDs)
-  // Default provider is `anthropic` (Claude Haiku 5.5). Legacy `'claude'` is normalized to `'anthropic'`.
+  // Default provider is `anthropic` (Claude Sonnet 5.6). Legacy `'claude'` is normalized to `'anthropic'`.
   let provider: AIProviderId = DEFAULT_AI_PROVIDER;
   if (rawBody.provider !== undefined && rawBody.provider !== null && rawBody.provider !== '') {
     if (rawBody.provider === 'claude' || rawBody.provider === 'anthropic') {
