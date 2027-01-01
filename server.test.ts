@@ -1,6 +1,7 @@
 process.env.ASMAE_SKIP_SERVER_LISTEN = '1';
 
 import { AddressInfo } from 'net';
+import { ThinkingLevel } from '@google/genai';
 import {
   app,
   ConstrainedSimplifyRequest,
@@ -22,13 +23,23 @@ interface MockGeminiStats {
   lastModel?: string;
   lastContents?: string;
   lastSystemInstruction?: string;
+  lastTemperature?: number;
+  lastThinkingConfig?: {
+    thinkingLevel?: ThinkingLevel;
+  };
 }
 
 function createMockGeminiClient(
   handler: (params: {
     model: string;
     contents: string;
-    config?: { systemInstruction?: string; temperature?: number };
+    config?: {
+      systemInstruction?: string;
+      temperature?: number;
+      thinkingConfig?: {
+        thinkingLevel?: ThinkingLevel;
+      };
+    };
     callIndex: number;
   }) => Promise<{ text?: string }> | { text?: string }
 ): { client: GenAIClientLike; stats: MockGeminiStats } {
@@ -43,6 +54,8 @@ function createMockGeminiClient(
         stats.lastModel = params.model;
         stats.lastContents = params.contents;
         stats.lastSystemInstruction = params.config?.systemInstruction;
+        stats.lastTemperature = params.config?.temperature;
+        stats.lastThinkingConfig = params.config?.thinkingConfig;
         return await handler({
           ...params,
           callIndex: stats.callCount,
@@ -960,6 +973,72 @@ export async function runPhase2BTests(): Promise<{
           `Scenario "${scenario.name}" must use model gemini-3.8-flash, got ${String(mock.stats.lastModel)}`
         );
       }
+    });
+
+    // 26. تعيين thinkingConfig.thinkingLevel = ThinkingLevel.LOW في طلب التبسيط V2.2 فقط مع استدعاء واحد وحماية fallback
+    await test('26. طلب التبسيط V2.2 يستخدم gemini-3.8-flash مع thinkingConfig.thinkingLevel=LOW وtemperature=0.4 ويستدعي النموذج مرة واحدة ويحافظ على مسارات fallback الآمنة', async () => {
+      // 1) Valid generation path
+      const validMock = createMockGeminiClient(() => ({
+        text: JSON.stringify({
+          simplifiedPrompt: 'اِخْتَرْ بِطَاقَةَ السَّلَامْ.',
+          linguisticChangeNote: 'اختصار التعليمة إلى فعل مباشر واسم البطاقة.',
+        }),
+      }));
+      setGenAIClientFactoryForTesting(() => validMock.client);
+
+      const validRes = await postJson(
+        '/api/gemini/simplify',
+        createValidV2Request({ linguisticStrategy: 'core_reduction' })
+      );
+
+      assertCondition(
+        validRes.status === 200 && validRes.data.source === 'gemini_generated_rule_checked',
+        `Expected valid gemini_generated_rule_checked response, got ${validRes.status} / ${String(validRes.data.source)}`
+      );
+      assertCondition(
+        validMock.stats.lastModel === 'gemini-3.8-flash',
+        `Expected model gemini-3.8-flash, got ${String(validMock.stats.lastModel)}`
+      );
+      assertCondition(
+        validMock.stats.lastTemperature === 0.4,
+        `Expected temperature=0.4, got ${String(validMock.stats.lastTemperature)}`
+      );
+      assertCondition(
+        validMock.stats.lastThinkingConfig?.thinkingLevel === ThinkingLevel.LOW,
+        `Expected thinkingConfig.thinkingLevel=ThinkingLevel.LOW ('LOW'), got ${String(validMock.stats.lastThinkingConfig?.thinkingLevel)}`
+      );
+      assertCondition(
+        validMock.stats.callCount === 1,
+        `Expected exactly 1 Gemini call, got ${validMock.stats.callCount}`
+      );
+
+      // 2) Fallback path still sends LOW thinking level, calls once, and returns fallback_safe
+      const fallbackMock = createMockGeminiClient(async () => {
+        throw new Error('Transient error');
+      });
+      setGenAIClientFactoryForTesting(() => fallbackMock.client);
+
+      const fallbackRes = await postJson(
+        '/api/gemini/simplify',
+        createValidV2Request({ linguisticStrategy: 'core_reduction' })
+      );
+
+      assertCondition(
+        fallbackRes.status === 200 && fallbackRes.data.source === 'fallback_safe',
+        `Expected HTTP 200 fallback_safe, got ${fallbackRes.status} / ${String(fallbackRes.data.source)}`
+      );
+      assertCondition(
+        fallbackMock.stats.lastModel === 'gemini-3.8-flash',
+        `Fallback request must target gemini-3.8-flash, got ${String(fallbackMock.stats.lastModel)}`
+      );
+      assertCondition(
+        fallbackMock.stats.lastThinkingConfig?.thinkingLevel === ThinkingLevel.LOW,
+        `Fallback request must pass thinkingConfig.thinkingLevel=ThinkingLevel.LOW ('LOW'), got ${String(fallbackMock.stats.lastThinkingConfig?.thinkingLevel)}`
+      );
+      assertCondition(
+        fallbackMock.stats.callCount === 1,
+        `Fallback request must call Gemini exactly once, got ${fallbackMock.stats.callCount}`
+      );
     });
   } finally {
     setGenAIClientFactoryForTesting(null);

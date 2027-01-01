@@ -1,7 +1,7 @@
 import express from 'express';
 import path from 'path';
 import dotenv from 'dotenv';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import {
   ACTIVITIES_CURRICULUM,
   CLASSROOM_PARTICIPATION_ANIMALS_STEP1_FALLBACKS,
@@ -92,6 +92,9 @@ export interface GenAIClientLike {
       config?: {
         systemInstruction?: string;
         temperature?: number;
+        thinkingConfig?: {
+          thinkingLevel?: ThinkingLevel;
+        };
       };
     }): Promise<{ text?: string }>;
   };
@@ -1001,6 +1004,9 @@ ${forbiddenPreviousList}
       config: {
         systemInstruction: CONSTRAINED_FORMULATION_SYSTEM_INSTRUCTION,
         temperature: 0.4,
+        thinkingConfig: {
+          thinkingLevel: ThinkingLevel.LOW,
+        },
       },
     });
 
