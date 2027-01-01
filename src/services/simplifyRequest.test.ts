@@ -543,15 +543,15 @@ async function runTests() {
     }
   );
 
-  // 9. AI provider default (Gemini), persistence (Haiku/Sonnet), missing-key notice, and no frontend key/SDK
+  // 9. AI provider default (Anthropic Claude Haiku 5.5), one-time migration, persistence, missing-key notice, and no frontend key/SDK
   await testCase(
-    '9. AI provider defaults to Gemini, persists Claude Haiku/Sonnet in localStorage, surfaces missing-key fallback message, and keeps Anthropic SDK/keys out of frontend files',
+    '9. AI provider defaults to Anthropic Claude Haiku 5.5, migrates old Gemini default once, persists manual Gemini/Sonnet choices, and keeps Anthropic SDK/keys out of frontend files',
     async () => {
       assertCondition(
-        DEFAULT_AI_PROVIDER === 'gemini' &&
-          DEFAULT_GEMINI_MODEL === 'gemini-3.8-flash' &&
-          DEFAULT_CLAUDE_MODEL === 'claude-haiku-5-5',
-        'Defaults must be Gemini (gemini-3.8-flash) and Claude Haiku 5.5 (claude-haiku-5-5)'
+        DEFAULT_AI_PROVIDER === 'anthropic' &&
+          DEFAULT_CLAUDE_MODEL === 'claude-haiku-5-5' &&
+          DEFAULT_GEMINI_MODEL === 'gemini-3.8-flash',
+        'Defaults must be Anthropic (claude-haiku-5-5) and Gemini model must stay gemini-3.8-flash'
       );
 
       const store = new Map<string, string>();
@@ -566,42 +566,78 @@ async function runTests() {
       };
 
       try {
-        // Fresh open -> Gemini default
+        // Fresh install -> Anthropic Claude Haiku 5.5 default
         const initial = getSavedAIProviderConfig();
         assertCondition(
-          initial.provider === 'gemini' && initial.model === 'gemini-3.8-flash',
-          `Fresh provider config must default to Gemini, got ${JSON.stringify(initial)}`
+          initial.provider === 'anthropic' &&
+            initial.model === 'claude-haiku-5-5' &&
+            store.get(AI_PROVIDER_STORAGE_KEYS.migratedToAnthropicDefaultV1) === '1',
+          `Fresh provider config must default to Anthropic Claude Haiku 5.5, got ${JSON.stringify(initial)}`
         );
 
-        // Save Claude with unknown model -> normalized to claude-haiku-5-5
+        // One-time migration: simulate upgrade from old Gemini default (no migration flag)
+        store.clear();
+        store.set(AI_PROVIDER_STORAGE_KEYS.provider, 'gemini');
+        store.set(AI_PROVIDER_STORAGE_KEYS.model, 'gemini-3.8-flash');
+        const migratedFromGemini = getSavedAIProviderConfig();
+        assertCondition(
+          migratedFromGemini.provider === 'anthropic' &&
+            migratedFromGemini.model === 'claude-haiku-5-5' &&
+            store.get(AI_PROVIDER_STORAGE_KEYS.provider) === 'anthropic' &&
+            store.get(AI_PROVIDER_STORAGE_KEYS.model) === 'claude-haiku-5-5' &&
+            store.get(AI_PROVIDER_STORAGE_KEYS.migratedToAnthropicDefaultV1) === '1',
+          `One-time migration must convert old Gemini default to Anthropic Haiku 5.5, got ${JSON.stringify(migratedFromGemini)}`
+        );
+
+        // After migration, manual selection of Gemini MUST be preserved on reload
+        saveAIProviderConfig({ provider: 'gemini', model: 'gemini-3.8-flash' });
+        const reloadedGemini = getSavedAIProviderConfig();
+        assertCondition(
+          reloadedGemini.provider === 'gemini' &&
+            reloadedGemini.model === 'gemini-3.8-flash',
+          `Manual Gemini selection after migration must persist on reload, got ${JSON.stringify(reloadedGemini)}`
+        );
+
+        // Save Anthropic with unknown model -> normalized to claude-haiku-5-5
         const savedClaudeDefault = saveAIProviderConfig({
-          provider: 'claude',
+          provider: 'anthropic',
           model: 'unknown-model',
         });
         assertCondition(
-          savedClaudeDefault.provider === 'claude' &&
+          savedClaudeDefault.provider === 'anthropic' &&
             savedClaudeDefault.model === 'claude-haiku-5-5',
-          'Claude without valid model must default to claude-haiku-5-5'
+          'Anthropic without valid model must default to claude-haiku-5-5'
         );
 
         // Save Claude Sonnet -> persists after reload
-        saveAIProviderConfig({ provider: 'claude', model: 'claude-sonnet-5-6' });
+        saveAIProviderConfig({ provider: 'anthropic', model: 'claude-sonnet-5-6' });
         const reloaded = getSavedAIProviderConfig();
         assertCondition(
-          reloaded.provider === 'claude' &&
+          reloaded.provider === 'anthropic' &&
             reloaded.model === 'claude-sonnet-5-6' &&
-            store.get(AI_PROVIDER_STORAGE_KEYS.provider) === 'claude' &&
+            store.get(AI_PROVIDER_STORAGE_KEYS.provider) === 'anthropic' &&
             store.get(AI_PROVIDER_STORAGE_KEYS.model) === 'claude-sonnet-5-6',
           `Claude Sonnet selection must persist in localStorage, got ${JSON.stringify(reloaded)}`
         );
 
-        // Invalid stored provider falls back to Gemini
+        // Legacy stored 'claude' + Sonnet before migration preserves Sonnet normalized to 'anthropic'
+        store.clear();
+        store.set(AI_PROVIDER_STORAGE_KEYS.provider, 'claude');
+        store.set(AI_PROVIDER_STORAGE_KEYS.model, 'claude-sonnet-5-6');
+        const migratedLegacySonnet = getSavedAIProviderConfig();
+        assertCondition(
+          migratedLegacySonnet.provider === 'anthropic' &&
+            migratedLegacySonnet.model === 'claude-sonnet-5-6',
+          'Prior explicit Claude Sonnet choice must migrate cleanly to provider=anthropic without dropping Sonnet'
+        );
+
+        // Invalid stored provider after migration falls back to Anthropic Haiku default
         store.set(AI_PROVIDER_STORAGE_KEYS.provider, 'invalid-provider');
         const normalizedInvalid = getSavedAIProviderConfig();
         assertCondition(
-          normalizedInvalid.provider === 'gemini' &&
-            normalizedInvalid.model === 'gemini-3.8-flash',
-          'Invalid stored provider must normalize back to Gemini default'
+          normalizedInvalid.provider === 'anthropic' &&
+            normalizedInvalid.model === 'claude-haiku-5-5',
+          'Invalid stored provider must normalize back to Anthropic Haiku default'
         );
 
         // Payload includes provider and model
@@ -615,13 +651,13 @@ async function runTests() {
           previousPrompts: [],
           activeSessionPolicy: { allowRhythmicClozeForNonVerbal: false },
           providerConfig: normalizeAIProviderConfig({
-            provider: 'claude',
+            provider: 'anthropic',
             model: 'claude-sonnet-5-6',
           }),
         });
         assertCondition(
           built.ready &&
-            built.payload.provider === 'claude' &&
+            built.payload.provider === 'anthropic' &&
             built.payload.model === 'claude-sonnet-5-6',
           'Payload must include selected provider and model'
         );
@@ -635,7 +671,7 @@ async function runTests() {
           simplifiedPrompt: 'أَهْلاً بِكُمْ.',
           linguisticChangeNote: 'صياغة احتياطية.',
           source: 'fallback_safe',
-          provider: 'claude',
+          provider: 'anthropic',
           model: 'claude-haiku-5-5',
           fallbackReason: 'missing_anthropic_key',
           message: 'مفتاح Anthropic Claude غير مضبوط.',
@@ -647,7 +683,7 @@ async function runTests() {
         selectedStrategyLabel: 'اختصار التعليمة المحورية (core_reduction)',
       });
       assertCondition(
-        resolvedMissingKey.provider === 'claude' &&
+        resolvedMissingKey.provider === 'anthropic' &&
           resolvedMissingKey.model === 'claude-haiku-5-5' &&
           resolvedMissingKey.fallbackReason === 'missing_anthropic_key' &&
           resolvedMissingKey.serverMessage === 'مفتاح Anthropic Claude غير مضبوط.',
@@ -686,15 +722,15 @@ async function runTests() {
 
   // 10. Classroom direct model switcher: labels, routing, persistence, sync, and missing-key block
   await testCase(
-    '10. Classroom model switcher maps short labels, updates next payload immediately, persists in localStorage, stays synced with Settings, and blocks Claude when key is missing',
+    '10. Classroom model switcher defaults to Claude Haiku, maps short labels, updates next payload immediately, persists manual Gemini/Sonnet choices, stays synced with Settings, and blocks switching to Claude when key is missing',
     async () => {
       // Short labels required in classroom UI
       assertCondition(
         getAIModelShortLabel({ provider: 'gemini', model: 'gemini-3.8-flash' }) ===
           'Gemini Flash' &&
-          getAIModelShortLabel({ provider: 'claude', model: 'claude-haiku-5-5' }) ===
+          getAIModelShortLabel({ provider: 'anthropic', model: 'claude-haiku-5-5' }) ===
             'Claude Haiku' &&
-          getAIModelShortLabel({ provider: 'claude', model: 'claude-sonnet-5-6' }) ===
+          getAIModelShortLabel({ provider: 'anthropic', model: 'claude-sonnet-5-6' }) ===
             'Claude Sonnet',
         'Short labels must be Gemini Flash, Claude Haiku, and Claude Sonnet'
       );
@@ -711,44 +747,16 @@ async function runTests() {
       };
 
       try {
-        // Default on first open is Gemini
+        // Default on first open is Anthropic Claude Haiku
         let activeConfig = getSavedAIProviderConfig();
         assertCondition(
-          activeConfig.provider === 'gemini' && activeConfig.model === DEFAULT_GEMINI_MODEL,
-          'First open must default to Gemini Flash'
+          activeConfig.provider === 'anthropic' &&
+            activeConfig.model === DEFAULT_CLAUDE_MODEL,
+          'First open must default to Claude Haiku (anthropic/claude-haiku-5-5)'
         );
 
-        // Blocking Claude when claudeConfigured is false leaves Gemini active & persisted
-        const blockedHaiku = selectAIProviderConfigWithAvailability(
-          { provider: 'claude', model: 'claude-haiku-5-5' },
-          { geminiConfigured: true, claudeConfigured: false }
-        );
-        assertCondition(
-          blockedHaiku.ok === false &&
-            blockedHaiku.error === CLAUDE_KEY_MISSING_SELECTION_ALERT_AR &&
-            getSavedAIProviderConfig().provider === 'gemini',
-          'Claude must be blocked with a clear Arabic alert when ANTHROPIC_API_KEY is missing'
-        );
-
-        // Also block when availability has not loaded (null)
-        const blockedUnknown = selectAIProviderConfigWithAvailability(
-          { provider: 'claude', model: 'claude-sonnet-5-6' },
-          null
-        );
-        assertCondition(
-          blockedUnknown.ok === false,
-          'Claude must not be activated before server confirms claudeConfigured=true'
-        );
-
-        // When claudeConfigured=true, switch to Claude Haiku -> reflected immediately in next payload
-        const switchedHaiku = selectAIProviderConfigWithAvailability(
-          { provider: 'claude', model: 'claude-haiku-5-5' },
-          { geminiConfigured: true, claudeConfigured: true }
-        );
-        assertCondition(switchedHaiku.ok === true, 'Haiku selection must succeed when configured');
-        if (switchedHaiku.ok) activeConfig = switchedHaiku.config;
-
-        const payloadHaiku = buildConstrainedSimplifyPayload({
+        // Default simplify payload routes to Anthropic (not Gemini)
+        const defaultPayload = buildConstrainedSimplifyPayload({
           activityId: 'greeting',
           variation: GREETING_VARIATION.variationId,
           step: GREETING_STEP_2,
@@ -760,32 +768,57 @@ async function runTests() {
           providerConfig: activeConfig,
         });
         assertCondition(
-          payloadHaiku.ready &&
-            payloadHaiku.payload.provider === 'claude' &&
-            payloadHaiku.payload.model === 'claude-haiku-5-5',
-          'Next simplify payload must immediately use claude-haiku-5-5'
+          defaultPayload.ready &&
+            defaultPayload.payload.provider === 'anthropic' &&
+            defaultPayload.payload.model === 'claude-haiku-5-5',
+          'Default simplify payload must go to anthropic/claude-haiku-5-5'
         );
 
-        // Switch to Claude Sonnet -> persists after reload
+        // Manual switch to Gemini succeeds and persists after reload
+        const switchedGemini = selectAIProviderConfigWithAvailability(
+          { provider: 'gemini', model: DEFAULT_GEMINI_MODEL },
+          { geminiConfigured: true, claudeConfigured: false }
+        );
+        assertCondition(switchedGemini.ok === true, 'Manual Gemini selection must always succeed');
+        if (switchedGemini.ok) activeConfig = switchedGemini.config;
+        const reloadedGemini = getSavedAIProviderConfig();
+        assertCondition(
+          reloadedGemini.provider === 'gemini' &&
+            reloadedGemini.model === DEFAULT_GEMINI_MODEL,
+          'Manual Gemini choice must stay persisted across reloads'
+        );
+
+        // Blocking Claude activation when claudeConfigured is false keeps Gemini active & persisted
+        const blockedHaiku = selectAIProviderConfigWithAvailability(
+          { provider: 'anthropic', model: 'claude-haiku-5-5' },
+          { geminiConfigured: true, claudeConfigured: false }
+        );
+        assertCondition(
+          blockedHaiku.ok === false &&
+            blockedHaiku.error === CLAUDE_KEY_MISSING_SELECTION_ALERT_AR &&
+            getSavedAIProviderConfig().provider === 'gemini',
+          'Claude activation must be blocked with a clear Arabic alert when ANTHROPIC_API_KEY is missing'
+        );
+
+        // Also block when availability has not loaded (null)
+        const blockedUnknown = selectAIProviderConfigWithAvailability(
+          { provider: 'anthropic', model: 'claude-sonnet-5-6' },
+          null
+        );
+        assertCondition(
+          blockedUnknown.ok === false,
+          'Claude must not be re-activated before server confirms claudeConfigured=true'
+        );
+
+        // When claudeConfigured=true, switch to Claude Sonnet -> reflected immediately & persists after reload
         const switchedSonnet = selectAIProviderConfigWithAvailability(
-          { provider: 'claude', model: 'claude-sonnet-5-6' },
+          { provider: 'anthropic', model: 'claude-sonnet-5-6' },
           { geminiConfigured: true, claudeConfigured: true }
         );
         assertCondition(switchedSonnet.ok === true, 'Sonnet selection must succeed when configured');
-        const reloaded = getSavedAIProviderConfig();
-        assertCondition(
-          reloaded.provider === 'claude' && reloaded.model === 'claude-sonnet-5-6',
-          'Claude Sonnet selection must persist in localStorage after reload'
-        );
+        if (switchedSonnet.ok) activeConfig = switchedSonnet.config;
 
-        // Switch back to Gemini -> next payload uses Gemini
-        const switchedGemini = selectAIProviderConfigWithAvailability(
-          { provider: 'gemini', model: DEFAULT_GEMINI_MODEL },
-          { geminiConfigured: true, claudeConfigured: true }
-        );
-        assertCondition(switchedGemini.ok === true, 'Gemini selection must always succeed');
-        if (switchedGemini.ok) activeConfig = switchedGemini.config;
-        const payloadGemini = buildConstrainedSimplifyPayload({
+        const payloadSonnet = buildConstrainedSimplifyPayload({
           activityId: 'greeting',
           variation: GREETING_VARIATION.variationId,
           step: GREETING_STEP_2,
@@ -797,10 +830,17 @@ async function runTests() {
           providerConfig: activeConfig,
         });
         assertCondition(
-          payloadGemini.ready &&
-            payloadGemini.payload.provider === 'gemini' &&
-            payloadGemini.payload.model === DEFAULT_GEMINI_MODEL,
-          'Switching back to Gemini must immediately route next payload to gemini-3.8-flash'
+          payloadSonnet.ready &&
+            payloadSonnet.payload.provider === 'anthropic' &&
+            payloadSonnet.payload.model === 'claude-sonnet-5-6',
+          'Next simplify payload must immediately use anthropic/claude-sonnet-5-6'
+        );
+
+        const reloadedSonnet = getSavedAIProviderConfig();
+        assertCondition(
+          reloadedSonnet.provider === 'anthropic' &&
+            reloadedSonnet.model === 'claude-sonnet-5-6',
+          'Claude Sonnet selection must persist in localStorage after reload'
         );
       } finally {
         (globalThis as { window?: unknown }).window = prevWindow;

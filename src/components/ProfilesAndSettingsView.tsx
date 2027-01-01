@@ -248,8 +248,8 @@ export const ProfilesAndSettingsView: React.FC<ProfilesAndSettingsViewProps> = (
 
   const handleSelectAIProvider = (provider: AIProviderConfig['provider']) => {
     const nextModel =
-      provider === 'claude'
-        ? aiProviderConfig.provider === 'claude'
+      provider === 'anthropic'
+        ? aiProviderConfig.provider === 'anthropic'
           ? aiProviderConfig.model
           : DEFAULT_CLAUDE_MODEL
         : DEFAULT_GEMINI_MODEL;
@@ -257,7 +257,7 @@ export const ProfilesAndSettingsView: React.FC<ProfilesAndSettingsViewProps> = (
   };
 
   const handleSelectClaudeModel = (modelId: (typeof CLAUDE_MODEL_OPTIONS)[number]['id']) => {
-    applyAIProviderChange({ provider: 'claude', model: modelId });
+    applyAIProviderChange({ provider: 'anthropic', model: modelId });
   };
 
   const [showAdvancedTools, setShowAdvancedTools] = useState(false);
@@ -674,7 +674,39 @@ export const ProfilesAndSettingsView: React.FC<ProfilesAndSettingsViewProps> = (
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {/* Google Gemini Option (Default) */}
+          {/* Anthropic Claude Option (Default) */}
+          <button
+            type="button"
+            aria-disabled={!isClaudeAvailable}
+            onClick={() => handleSelectAIProvider('anthropic')}
+            className={`p-4 rounded-xl border-2 text-right flex flex-col justify-between gap-2 calm-transition ${
+              aiProviderConfig.provider === 'anthropic'
+                ? 'bg-[#D8E2DC]/70 border-[#1D3557]'
+                : !isClaudeAvailable
+                ? 'bg-slate-50 border-slate-200 opacity-80 hover:border-amber-400'
+                : 'bg-[#F7F9F9] border-slate-200 hover:bg-[#D8E2DC]/30'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-bold text-sm text-[#1D3557]">Anthropic Claude</span>
+              {aiProviderConfig.provider === 'anthropic' ? (
+                <span className="text-xs font-bold text-emerald-800">✓ مفعل حالياً</span>
+              ) : !isClaudeAvailable ? (
+                <span className="text-[11px] font-bold text-amber-800">مفتاح غير مضبوط</span>
+              ) : null}
+            </div>
+            <p className="text-xs text-slate-600">
+              المزوّد الافتراضي للتطبيق (Claude Haiku 5.5) يعمل عبر الخادم فقط باستخدام مفتاح <span className="font-mono-num">ANTHROPIC_API_KEY</span>.
+            </p>
+            <span className="text-[11px] text-slate-500 font-mono-num">
+              Model:{' '}
+              {aiProviderConfig.provider === 'anthropic'
+                ? aiProviderConfig.model
+                : DEFAULT_CLAUDE_MODEL}
+            </span>
+          </button>
+
+          {/* Google Gemini Option */}
           <button
             type="button"
             onClick={() => handleSelectAIProvider('gemini')}
@@ -691,47 +723,15 @@ export const ProfilesAndSettingsView: React.FC<ProfilesAndSettingsViewProps> = (
               )}
             </div>
             <p className="text-xs text-slate-600">
-              الاختيار الافتراضي للتطبيق مع ضبط مستوى التفكير المنخفض لسرعة الاستجابة.
+              مزوّد بديل اختياري مع ضبط مستوى التفكير المنخفض لسرعة الاستجابة.
             </p>
             <span className="text-[11px] text-slate-500 font-mono-num">
               Model: {DEFAULT_GEMINI_MODEL}
             </span>
           </button>
-
-          {/* Anthropic Claude Option */}
-          <button
-            type="button"
-            aria-disabled={!isClaudeAvailable}
-            onClick={() => handleSelectAIProvider('claude')}
-            className={`p-4 rounded-xl border-2 text-right flex flex-col justify-between gap-2 calm-transition ${
-              aiProviderConfig.provider === 'claude'
-                ? 'bg-[#D8E2DC]/70 border-[#1D3557]'
-                : !isClaudeAvailable
-                ? 'bg-slate-50 border-slate-200 opacity-80 hover:border-amber-400'
-                : 'bg-[#F7F9F9] border-slate-200 hover:bg-[#D8E2DC]/30'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-bold text-sm text-[#1D3557]">Anthropic Claude</span>
-              {aiProviderConfig.provider === 'claude' ? (
-                <span className="text-xs font-bold text-emerald-800">✓ مفعل حالياً</span>
-              ) : !isClaudeAvailable ? (
-                <span className="text-[11px] font-bold text-amber-800">مفتاح غير مضبوط</span>
-              ) : null}
-            </div>
-            <p className="text-xs text-slate-600">
-              مزوّد ثانٍ اختياري يعمل عبر الخادم فقط باستخدام مفتاح <span className="font-mono-num">ANTHROPIC_API_KEY</span>.
-            </p>
-            <span className="text-[11px] text-slate-500 font-mono-num">
-              Model:{' '}
-              {aiProviderConfig.provider === 'claude'
-                ? aiProviderConfig.model
-                : DEFAULT_CLAUDE_MODEL}
-            </span>
-          </button>
         </div>
 
-        {(aiProviderFeedback || (!isClaudeAvailable && aiProviderConfig.provider === 'claude')) && (
+        {(aiProviderFeedback || (!isClaudeAvailable && aiProviderConfig.provider === 'anthropic')) && (
           <div
             role="alert"
             className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-bold text-amber-950 flex items-start gap-2"
@@ -741,7 +741,7 @@ export const ProfilesAndSettingsView: React.FC<ProfilesAndSettingsViewProps> = (
           </div>
         )}
 
-        {aiProviderConfig.provider === 'claude' && (
+        {aiProviderConfig.provider === 'anthropic' && (
           <div className="rounded-xl border border-[#457B9D]/30 bg-[#F7F9F9] p-4 space-y-3">
             <div className="text-xs font-bold text-[#1D3557]">
               اختر نموذج Anthropic Claude:

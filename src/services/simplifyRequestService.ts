@@ -40,9 +40,9 @@ export const V2_STRATEGY_LABELS_AR: Record<LinguisticStrategyId, string> = {
   binary_choice_phrasing: 'صياغة التخيير الثنائي المباشر (binary_choice_phrasing)',
 };
 
-export type AIProviderId = 'gemini' | 'claude';
+export type AIProviderId = 'anthropic' | 'gemini';
 
-export const DEFAULT_AI_PROVIDER: AIProviderId = 'gemini';
+export const DEFAULT_AI_PROVIDER: AIProviderId = 'anthropic';
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
 export const DEFAULT_CLAUDE_MODEL = 'claude-haiku-5-5';
 
@@ -60,7 +60,7 @@ export const CLAUDE_MODEL_OPTIONS: ReadonlyArray<{
   {
     id: 'claude-haiku-5-5',
     name: 'Claude Haiku 5.5',
-    description: 'الاختيار الافتراضي عند تفعيل Claude — سريع وخفيف للتبسيط اللحظي',
+    description: 'النموذج الافتراضي للتبسيط اللغوي — سريع وخفيف للتفاعل اللحظي',
   },
   {
     id: 'claude-sonnet-5-6',
@@ -72,6 +72,7 @@ export const CLAUDE_MODEL_OPTIONS: ReadonlyArray<{
 export const AI_PROVIDER_STORAGE_KEYS = {
   provider: 'ASMAE_AI_PROVIDER',
   model: 'ASMAE_AI_MODEL',
+  migratedToAnthropicDefaultV1: 'ASMAE_AI_DEFAULT_ANTHROPIC_MIGRATED_V1',
 } as const;
 
 export interface AIProviderConfig {
@@ -86,19 +87,27 @@ export function normalizeAIProviderConfig(input?: {
   const rawProvider = input?.provider;
   const rawModel = typeof input?.model === 'string' ? input.model.trim() : '';
 
-  if (rawProvider === 'claude') {
+  if (rawProvider === 'gemini') {
+    return {
+      provider: 'gemini',
+      model: DEFAULT_GEMINI_MODEL,
+    };
+  }
+
+  // Only preserve a saved Claude model when the provider is explicitly Anthropic (or legacy `'claude'`)
+  if (rawProvider === 'anthropic' || rawProvider === 'claude') {
     const validClaudeModel = (ALLOWED_CLAUDE_MODELS as readonly string[]).includes(rawModel)
       ? rawModel
       : DEFAULT_CLAUDE_MODEL;
     return {
-      provider: 'claude',
+      provider: DEFAULT_AI_PROVIDER,
       model: validClaudeModel,
     };
   }
 
   return {
     provider: DEFAULT_AI_PROVIDER,
-    model: DEFAULT_GEMINI_MODEL,
+    model: DEFAULT_CLAUDE_MODEL,
   };
 }
 
@@ -106,12 +115,41 @@ export function getSavedAIProviderConfig(): AIProviderConfig {
   if (typeof window === 'undefined' || !window.localStorage) {
     return {
       provider: DEFAULT_AI_PROVIDER,
-      model: DEFAULT_GEMINI_MODEL,
+      model: DEFAULT_CLAUDE_MODEL,
     };
   }
   try {
     const savedProvider = window.localStorage.getItem(AI_PROVIDER_STORAGE_KEYS.provider);
     const savedModel = window.localStorage.getItem(AI_PROVIDER_STORAGE_KEYS.model);
+    const migrated = window.localStorage.getItem(
+      AI_PROVIDER_STORAGE_KEYS.migratedToAnthropicDefaultV1
+    );
+
+    // One-time migration: convert old default Gemini selection (or empty/legacy state)
+    // to Anthropic Claude Haiku 5.5, while keeping an explicit prior Claude Sonnet choice.
+    if (migrated !== '1') {
+      const migratedConfig: AIProviderConfig =
+        (savedProvider === 'claude' || savedProvider === 'anthropic') &&
+        savedModel === 'claude-sonnet-5-6'
+          ? { provider: 'anthropic', model: 'claude-sonnet-5-6' }
+          : { provider: DEFAULT_AI_PROVIDER, model: DEFAULT_CLAUDE_MODEL };
+
+      window.localStorage.setItem(
+        AI_PROVIDER_STORAGE_KEYS.provider,
+        migratedConfig.provider
+      );
+      window.localStorage.setItem(
+        AI_PROVIDER_STORAGE_KEYS.model,
+        migratedConfig.model
+      );
+      window.localStorage.setItem(
+        AI_PROVIDER_STORAGE_KEYS.migratedToAnthropicDefaultV1,
+        '1'
+      );
+      return migratedConfig;
+    }
+
+    // After migration, strictly honor the user's saved manual selection.
     return normalizeAIProviderConfig({
       provider: savedProvider,
       model: savedModel,
@@ -119,7 +157,7 @@ export function getSavedAIProviderConfig(): AIProviderConfig {
   } catch {
     return {
       provider: DEFAULT_AI_PROVIDER,
-      model: DEFAULT_GEMINI_MODEL,
+      model: DEFAULT_CLAUDE_MODEL,
     };
   }
 }
@@ -130,6 +168,10 @@ export function saveAIProviderConfig(config: AIProviderConfig): AIProviderConfig
     try {
       window.localStorage.setItem(AI_PROVIDER_STORAGE_KEYS.provider, normalized.provider);
       window.localStorage.setItem(AI_PROVIDER_STORAGE_KEYS.model, normalized.model);
+      window.localStorage.setItem(
+        AI_PROVIDER_STORAGE_KEYS.migratedToAnthropicDefaultV1,
+        '1'
+      );
     } catch {
       // Ignore storage quota / access errors
     }
@@ -141,7 +183,7 @@ export function getAIProviderDisplayLabel(
   provider: AIProviderId,
   model?: string
 ): string {
-  if (provider === 'claude') {
+  if (provider === 'anthropic') {
     const resolvedModel = model || DEFAULT_CLAUDE_MODEL;
     return `Anthropic Claude (${resolvedModel})`;
   }
@@ -154,10 +196,10 @@ export interface AIProviderAvailability {
 }
 
 export const CLAUDE_KEY_MISSING_SELECTION_ALERT_AR =
-  'لا يمكن تفعيل Anthropic Claude حالياً لأن مفتاح ANTHROPIC_API_KEY غير مضبوط في إعدادات أسرار الخادم.';
+  'لا يمكن استخدام Anthropic Claude حالياً لأن مفتاح ANTHROPIC_API_KEY غير مضبوط في إعدادات أسرار الخادم. سيتم استخدام الصياغة الاحتياطية المحلية الآمنة دون الانتقال إلى Gemini.';
 
 export function getAIModelShortLabel(config: AIProviderConfig): string {
-  if (config.provider === 'claude') {
+  if (config.provider === 'anthropic') {
     return config.model === 'claude-sonnet-5-6' ? 'Claude Sonnet' : 'Claude Haiku';
   }
   return 'Gemini Flash';
@@ -167,7 +209,7 @@ export function canSelectAIProviderOption(
   provider: AIProviderId,
   availability: AIProviderAvailability | null
 ): boolean {
-  if (provider === 'claude') {
+  if (provider === 'anthropic') {
     return availability?.claudeConfigured === true;
   }
   return true;
@@ -458,8 +500,8 @@ export function resolveV2SimplifyResponse(params: {
   serverMessage?: string;
 } {
   const provider: AIProviderId | undefined =
-    params.data.provider === 'claude'
-      ? 'claude'
+    params.data.provider === 'anthropic' || params.data.provider === 'claude'
+      ? 'anthropic'
       : params.data.provider === 'gemini'
       ? 'gemini'
       : undefined;

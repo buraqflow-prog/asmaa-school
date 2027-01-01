@@ -131,7 +131,8 @@ export function getGenAIClient(): GenAIClientLike | null {
   });
 }
 
-export type AIProviderId = 'gemini' | 'claude';
+export type AIProviderId = 'anthropic' | 'gemini';
+export const DEFAULT_AI_PROVIDER: AIProviderId = 'anthropic';
 export const DEFAULT_CLAUDE_MODEL = 'claude-haiku-5-5';
 export const ALLOWED_GEMINI_MODELS = ['gemini-3.8-flash'] as const;
 export const ALLOWED_CLAUDE_MODELS = [
@@ -741,20 +742,24 @@ export function validateConstrainedSimplifyRequest(
     : [];
 
   // Strict AI provider and model allowlist validation (never trust unvalidated client model IDs)
-  let provider: AIProviderId = 'gemini';
+  // Default provider is `anthropic` (Claude Haiku 5.5). Legacy `'claude'` is normalized to `'anthropic'`.
+  let provider: AIProviderId = DEFAULT_AI_PROVIDER;
   if (rawBody.provider !== undefined && rawBody.provider !== null && rawBody.provider !== '') {
-    if (rawBody.provider !== 'gemini' && rawBody.provider !== 'claude') {
+    if (rawBody.provider === 'claude' || rawBody.provider === 'anthropic') {
+      provider = 'anthropic';
+    } else if (rawBody.provider === 'gemini') {
+      provider = 'gemini';
+    } else {
       return {
         valid: false,
         statusCode: 422,
         errorCode: 'INVALID_AI_PROVIDER',
-        errorMessage: 'مزوّد الذكاء الاصطناعي (provider) غير معتمد. القيم المسموحة حصراً: gemini أو claude.',
+        errorMessage: 'مزوّد الذكاء الاصطناعي (provider) غير معتمد. القيم المسموحة حصراً: anthropic أو gemini.',
       };
     }
-    provider = rawBody.provider;
   }
 
-  let model: string = provider === 'claude' ? DEFAULT_CLAUDE_MODEL : PRIMARY_SIMPLIFY_MODEL;
+  let model: string = provider === 'anthropic' ? DEFAULT_CLAUDE_MODEL : PRIMARY_SIMPLIFY_MODEL;
   if (rawBody.model !== undefined && rawBody.model !== null && rawBody.model !== '') {
     if (typeof rawBody.model !== 'string') {
       return {
@@ -766,7 +771,7 @@ export function validateConstrainedSimplifyRequest(
     }
     const candidateModel = rawBody.model.trim();
     const allowedModels: readonly string[] =
-      provider === 'claude' ? ALLOWED_CLAUDE_MODELS : ALLOWED_GEMINI_MODELS;
+      provider === 'anthropic' ? ALLOWED_CLAUDE_MODELS : ALLOWED_GEMINI_MODELS;
     if (!allowedModels.includes(candidateModel)) {
       return {
         valid: false,
@@ -1157,7 +1162,7 @@ async function generateWithClaude(
   if (!client) {
     return {
       ...selectStrategyAlignedFallbackPrompt(req),
-      provider: 'claude',
+      provider: 'anthropic',
       model: resolvedModel,
       fallbackReason: 'missing_anthropic_key',
       message: MISSING_ANTHROPIC_KEY_MESSAGE_AR,
@@ -1184,14 +1189,14 @@ async function generateWithClaude(
       : '';
 
     return parseAndVerifyConstrainedJsonOutput(rawText, req, {
-      provider: 'claude',
+      provider: 'anthropic',
       model: resolvedModel,
     });
   } catch {
     // Strict isolation: NEVER fall back from Claude to Gemini
     return {
       ...selectStrategyAlignedFallbackPrompt(req),
-      provider: 'claude',
+      provider: 'anthropic',
       model: resolvedModel,
       fallbackReason: 'provider_error',
     };
@@ -1243,7 +1248,7 @@ async function generateWithGemini(
 
 /**
  * Executes the v2.2 Constrained Linguistic Formulation via the explicitly selected provider
- * (`gemini` default or `claude`).
+ * (`anthropic` default or `gemini`).
  * - Both providers share the exact same system instruction, task prompt, safety filter, and output verifier.
  * - Each request calls the selected provider strictly ONCE (no retries, no cross-provider fallback).
  * - Falls back directly to `selectStrategyAlignedFallbackPrompt(req)` on missing key, error, or rejected output.
@@ -1251,10 +1256,10 @@ async function generateWithGemini(
 export async function generateRuleCheckedSimplifiedPrompt(
   req: ConstrainedSimplifyRequest
 ): Promise<ConstrainedSimplifyResponse> {
-  if (req.provider === 'claude') {
-    return generateWithClaude(req);
+  if (req.provider === 'gemini') {
+    return generateWithGemini(req);
   }
-  return generateWithGemini(req);
+  return generateWithClaude(req);
 }
 
 // ==================== LEGACY ADAPTER (FOR UN-UPDATED App.tsx PRIOR TO PHASE 3) ====================

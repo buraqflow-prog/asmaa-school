@@ -118,6 +118,7 @@ function createValidV2Request(
   overrides: Partial<Record<string, unknown>> = {}
 ): Record<string, unknown> {
   const base: ConstrainedSimplifyRequest = {
+    provider: 'gemini',
     activityId: 'greeting',
     variation: 'تحية الصباح',
     stepId: 2,
@@ -785,6 +786,7 @@ export async function runPhase2BTests(): Promise<{
       setGenAIClientFactoryForTesting(() => mock.client);
 
       const { status, data } = await postJson('/api/gemini/simplify', {
+        provider: 'gemini',
         activityId: 'classroom_participation',
         variation: 'أدوات مدرسية',
         stepId: 1,
@@ -928,6 +930,7 @@ export async function runPhase2BTests(): Promise<{
       setGenAIClientFactoryForTesting(() => mock.client);
 
       const { status, data } = await postJson('/api/gemini/simplify', {
+        provider: 'gemini',
         activityId: 'classroom_participation',
         variation: 'حيوانات مألوفة',
         stepId: 2,
@@ -1125,7 +1128,7 @@ export async function runPhase2BTests(): Promise<{
     });
 
     // 28. اختيار Claude Haiku 5.5 يستدعي Claude فقط مع claude-haiku-5-5 وتعليمات النظام الموحدة وmax_tokens=256
-    await test('28. اختيار provider=claude مع claude-haiku-5-5 يستدعي Claude فقط مرة واحدة بنفس التعليمات النظامية', async () => {
+    await test('28. اختيار provider=anthropic مع claude-haiku-5-5 يستدعي Claude فقط مرة واحدة بنفس التعليمات النظامية', async () => {
       const geminiMock = createMockGeminiClient(() => ({ text: '{}' }));
       const claudeMock = createMockAnthropicClient(() => ({
         content: [
@@ -1144,7 +1147,7 @@ export async function runPhase2BTests(): Promise<{
       const res = await postJson(
         '/api/gemini/simplify',
         createValidV2Request({
-          provider: 'claude',
+          provider: 'anthropic',
           model: 'claude-haiku-5-5',
           linguisticStrategy: 'core_reduction',
         })
@@ -1153,7 +1156,7 @@ export async function runPhase2BTests(): Promise<{
       assertCondition(
         res.status === 200 &&
           res.data.source === 'gemini_generated_rule_checked' &&
-          res.data.provider === 'claude' &&
+          res.data.provider === 'anthropic' &&
           res.data.model === 'claude-haiku-5-5',
         `Expected valid Claude Haiku response, got ${JSON.stringify(res.data)}`
       );
@@ -1171,7 +1174,7 @@ export async function runPhase2BTests(): Promise<{
     });
 
     // 29. اختيار Claude Sonnet 5.6 يستدعي claude-sonnet-5-6 فقط
-    await test('29. اختيار provider=claude مع claude-sonnet-5-6 يستدعي نموذج Sonnet مرة واحدة فقط', async () => {
+    await test('29. اختيار provider=anthropic مع claude-sonnet-5-6 يستدعي نموذج Sonnet مرة واحدة فقط', async () => {
       const geminiMock = createMockGeminiClient(() => ({ text: '{}' }));
       const claudeMock = createMockAnthropicClient(() => ({
         content: [
@@ -1190,7 +1193,7 @@ export async function runPhase2BTests(): Promise<{
       const res = await postJson(
         '/api/gemini/simplify',
         createValidV2Request({
-          provider: 'claude',
+          provider: 'anthropic',
           model: 'claude-sonnet-5-6',
           linguisticStrategy: 'core_reduction',
         })
@@ -1199,7 +1202,7 @@ export async function runPhase2BTests(): Promise<{
       assertCondition(
         res.status === 200 &&
           res.data.source === 'gemini_generated_rule_checked' &&
-          res.data.provider === 'claude' &&
+          res.data.provider === 'anthropic' &&
           res.data.model === 'claude-sonnet-5-6',
         `Expected valid Claude Sonnet response, got ${JSON.stringify(res.data)}`
       );
@@ -1220,7 +1223,7 @@ export async function runPhase2BTests(): Promise<{
       const res = await postJson(
         '/api/gemini/simplify',
         createValidV2Request({
-          provider: 'claude',
+          provider: 'anthropic',
           model: 'claude-haiku-5-5',
           linguisticStrategy: 'core_reduction',
         })
@@ -1229,7 +1232,7 @@ export async function runPhase2BTests(): Promise<{
       assertCondition(
         res.status === 200 &&
           res.data.source === 'fallback_safe' &&
-          res.data.provider === 'claude' &&
+          res.data.provider === 'anthropic' &&
           res.data.fallbackReason === 'missing_anthropic_key' &&
           res.data.message === MISSING_ANTHROPIC_KEY_MESSAGE_AR,
         `Expected missing_anthropic_key fallback response, got ${JSON.stringify(res.data)}`
@@ -1252,7 +1255,7 @@ export async function runPhase2BTests(): Promise<{
       const res = await postJson(
         '/api/gemini/simplify',
         createValidV2Request({
-          provider: 'claude',
+          provider: 'anthropic',
           model: 'claude-sonnet-5-6',
           linguisticStrategy: 'core_reduction',
         })
@@ -1261,7 +1264,7 @@ export async function runPhase2BTests(): Promise<{
       assertCondition(
         res.status === 200 &&
           res.data.source === 'fallback_safe' &&
-          res.data.provider === 'claude' &&
+          res.data.provider === 'anthropic' &&
           res.data.fallbackReason === 'provider_error',
         `Expected fallback_safe from Claude failure, got ${JSON.stringify(res.data)}`
       );
@@ -1308,7 +1311,7 @@ export async function runPhase2BTests(): Promise<{
         const res = await postJson(
           '/api/gemini/simplify',
           createValidV2Request({
-            provider: 'claude',
+            provider: 'anthropic',
             model: 'claude-haiku-5-5',
             linguisticStrategy: 'core_reduction',
             previousPrompts: ['السَّلَامُ عَلَيْكُمْ يَا أَصْدِقَاءْ.'],
@@ -1346,7 +1349,7 @@ export async function runPhase2BTests(): Promise<{
 
       const invalidClaudeModel = await postJson(
         '/api/gemini/simplify',
-        createValidV2Request({ provider: 'claude', model: 'claude-arbitrary-99' })
+        createValidV2Request({ provider: 'anthropic', model: 'claude-arbitrary-99' })
       );
       assertCondition(
         invalidClaudeModel.status === 422 && invalidClaudeModel.data.error === 'INVALID_AI_MODEL',
@@ -1391,7 +1394,7 @@ export async function runPhase2BTests(): Promise<{
         const res = await postJson(
           '/api/gemini/simplify',
           createValidV2Request({
-            provider: 'claude',
+            provider: 'anthropic',
             model: 'claude-haiku-5-5',
             linguisticStrategy: 'core_reduction',
           })
@@ -1458,6 +1461,52 @@ export async function runPhase2BTests(): Promise<{
           process.env.ANTHROPIC_API_KEY = prevAnthropicKey;
         }
       }
+    });
+
+    // 36. عند حذف provider من الطلب يذهب التبسيط افتراضياً إلى Anthropic Claude Haiku 5.5 وليس Gemini
+    await test('36. الطلب الافتراضي دون provider يذهب إلى anthropic (claude-haiku-5-5) ولا يستدعي Gemini حتى عند غياب المفتاح', async () => {
+      const geminiMock = createMockGeminiClient(() => ({ text: '{}' }));
+      const claudeMock = createMockAnthropicClient(() => ({
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              simplifiedPrompt: 'اِخْتَرْ بِطَاقَةَ السَّلَامْ.',
+              linguisticChangeNote: 'صياغة افتراضية عبر Claude Haiku.',
+            }),
+          },
+        ],
+      }));
+      setGenAIClientFactoryForTesting(() => geminiMock.client);
+      setAnthropicClientFactoryForTesting(() => claudeMock.client);
+
+      const defaultPayload = createValidV2Request({ provider: undefined, model: undefined });
+      delete defaultPayload.provider;
+      delete defaultPayload.model;
+
+      const res = await postJson('/api/gemini/simplify', defaultPayload);
+      assertCondition(
+        res.status === 200 &&
+          res.data.source === 'gemini_generated_rule_checked' &&
+          res.data.provider === 'anthropic' &&
+          res.data.model === 'claude-haiku-5-5' &&
+          claudeMock.stats.callCount === 1 &&
+          geminiMock.stats.callCount === 0,
+        `Default omitted provider must route to anthropic/claude-haiku-5-5 only, got ${JSON.stringify(res.data)}`
+      );
+
+      // Same default request with missing ANTHROPIC_API_KEY must return safe local fallback, never Gemini
+      setAnthropicClientFactoryForTesting(() => null);
+      const resNoKey = await postJson('/api/gemini/simplify', defaultPayload);
+      assertCondition(
+        resNoKey.status === 200 &&
+          resNoKey.data.source === 'fallback_safe' &&
+          resNoKey.data.provider === 'anthropic' &&
+          resNoKey.data.model === 'claude-haiku-5-5' &&
+          resNoKey.data.fallbackReason === 'missing_anthropic_key' &&
+          geminiMock.stats.callCount === 0,
+        `Default request without Anthropic key must fall back locally without calling Gemini, got ${JSON.stringify(resNoKey.data)}`
+      );
     });
   } finally {
     setGenAIClientFactoryForTesting(null);

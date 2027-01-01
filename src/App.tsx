@@ -1440,7 +1440,15 @@ export default function App() {
 
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#457B9D]/20">
                       <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#1D3557] bg-white/90 border border-[#457B9D]/30 px-2.5 py-1 rounded-lg">
-                        <span className="w-2 h-2 rounded-full bg-emerald-500" aria-hidden="true" />
+                        <span
+                          className={`w-2 h-2 rounded-full ${
+                            aiProviderConfig.provider === 'anthropic' &&
+                            aiProviderAvailability?.claudeConfigured === false
+                              ? 'bg-amber-500'
+                              : 'bg-emerald-500'
+                          }`}
+                          aria-hidden="true"
+                        />
                         <span>{getAIModelShortLabel(aiProviderConfig)}</span>
                       </span>
 
@@ -1462,6 +1470,19 @@ export default function App() {
                         />
                       </button>
                     </div>
+
+                    {aiProviderConfig.provider === 'anthropic' &&
+                      aiProviderAvailability?.claudeConfigured === false && (
+                        <div
+                          role="alert"
+                          className="flex items-start gap-1.5 p-2 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900 leading-relaxed"
+                        >
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" />
+                          <span>
+                            {CLAUDE_KEY_MISSING_SELECTION_ALERT_AR}
+                          </span>
+                        </div>
+                      )}
                   </div>
 
                   {isModelPickerOpen && (
@@ -1471,41 +1492,9 @@ export default function App() {
                       className="absolute left-0 right-0 sm:left-auto sm:w-80 top-full mt-2 z-40 rounded-2xl border border-slate-200 bg-white shadow-xl p-3 space-y-3 text-right"
                     >
                       <div className="space-y-1.5">
-                        <div className="text-[11px] font-bold text-slate-500 px-1">
-                          Google Gemini
-                        </div>
-                        <button
-                          type="button"
-                          role="option"
-                          aria-selected={aiProviderConfig.provider === 'gemini'}
-                          onClick={() =>
-                            handleSelectModelFromClassroom({
-                              provider: 'gemini',
-                              model: DEFAULT_GEMINI_MODEL,
-                            })
-                          }
-                          className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border text-right calm-transition ${
-                            aiProviderConfig.provider === 'gemini'
-                              ? 'border-[#457B9D] bg-[#EBF5FB] text-[#1D3557]'
-                              : 'border-slate-200 hover:border-[#457B9D]/60 hover:bg-slate-50 text-slate-700'
-                          }`}
-                        >
-                          <div>
-                            <div className="text-sm font-bold">Gemini Flash</div>
-                            <div className="text-[11px] text-slate-500 font-mono">
-                              {DEFAULT_GEMINI_MODEL}
-                            </div>
-                          </div>
-                          {aiProviderConfig.provider === 'gemini' && (
-                            <Check className="w-4 h-4 text-[#457B9D] shrink-0" />
-                          )}
-                        </button>
-                      </div>
-
-                      <div className="space-y-1.5 pt-2 border-t border-slate-100">
                         <div className="flex items-center justify-between px-1">
                           <span className="text-[11px] font-bold text-slate-500">
-                            Anthropic Claude
+                            Anthropic Claude (الافتراضي)
                           </span>
                           {aiProviderAvailability?.claudeConfigured !== true && (
                             <span className="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md">
@@ -1516,12 +1505,12 @@ export default function App() {
 
                         {CLAUDE_MODEL_OPTIONS.map((option) => {
                           const isSelected =
-                            aiProviderConfig.provider === 'claude' &&
+                            aiProviderConfig.provider === 'anthropic' &&
                             aiProviderConfig.model === option.id;
                           const claudeConfigured =
                             aiProviderAvailability?.claudeConfigured === true;
                           const shortLabel = getAIModelShortLabel({
-                            provider: 'claude',
+                            provider: 'anthropic',
                             model: option.id,
                           });
 
@@ -1534,7 +1523,7 @@ export default function App() {
                               aria-disabled={!claudeConfigured}
                               onClick={() =>
                                 handleSelectModelFromClassroom({
-                                  provider: 'claude',
+                                  provider: 'anthropic',
                                   model: option.id,
                                 })
                               }
@@ -1572,6 +1561,38 @@ export default function App() {
                             </span>
                           </div>
                         )}
+                      </div>
+
+                      <div className="space-y-1.5 pt-2 border-t border-slate-100">
+                        <div className="text-[11px] font-bold text-slate-500 px-1">
+                          Google Gemini
+                        </div>
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected={aiProviderConfig.provider === 'gemini'}
+                          onClick={() =>
+                            handleSelectModelFromClassroom({
+                              provider: 'gemini',
+                              model: DEFAULT_GEMINI_MODEL,
+                            })
+                          }
+                          className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border text-right calm-transition ${
+                            aiProviderConfig.provider === 'gemini'
+                              ? 'border-[#457B9D] bg-[#EBF5FB] text-[#1D3557]'
+                              : 'border-slate-200 hover:border-[#457B9D]/60 hover:bg-slate-50 text-slate-700'
+                          }`}
+                        >
+                          <div>
+                            <div className="text-sm font-bold">Gemini Flash</div>
+                            <div className="text-[11px] text-slate-500 font-mono">
+                              {DEFAULT_GEMINI_MODEL}
+                            </div>
+                          </div>
+                          {aiProviderConfig.provider === 'gemini' && (
+                            <Check className="w-4 h-4 text-[#457B9D] shrink-0" />
+                          )}
+                        </button>
                       </div>
                     </div>
                   )}
