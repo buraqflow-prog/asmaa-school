@@ -46,6 +46,8 @@ import {
 } from './services/policySettingsService';
 import {
   buildConstrainedSimplifyPayload,
+  getAIProviderDisplayLabel,
+  getSavedAIProviderConfig,
   resolveV2SimplifyResponse,
   validateChildLevelForSimplify,
 } from './services/simplifyRequestService';
@@ -527,6 +529,7 @@ export default function App() {
     };
 
     try {
+      const selectedProviderConfig = getSavedAIProviderConfig();
       const built = buildConstrainedSimplifyPayload({
         activityId: selectedActivityId,
         variation: selectedVariationId,
@@ -536,13 +539,14 @@ export default function App() {
         attemptIndex: nextAttemptIdx,
         previousPrompts: historyToBlock,
         activeSessionPolicy,
+        providerConfig: selectedProviderConfig,
       });
 
       // Strict guard: never invoke Gemini if child profile or valid communication_mode is missing
       if (!built.ready) {
         await applyLocalFallback(
           `✨ تم استخدام الصياغة المحلية الآمنة (${variedFallback.mechanicName}) لعدم اكتمال بيانات ملف الطفل الحالية.`,
-          `صياغة احتياطية محلية (سبب تجاوز Gemini: ${built.reason}) — "${variedFallback.simplifiedPrompt}"`
+          `صياغة احتياطية محلية (سبب تجاوز التوليد: ${built.reason}) — "${variedFallback.simplifiedPrompt}"`
         );
         return;
       }
@@ -573,6 +577,11 @@ export default function App() {
         selectedStrategyLabel: built.strategyLabelAr,
       });
 
+      const activeProviderLabel = getAIProviderDisplayLabel(
+        resolved.provider || payload.provider,
+        resolved.model || payload.model
+      );
+
       setCurrentPromptText(resolved.finalPrompt);
       setScientificRationale(resolved.finalNote);
       setMechanicUsedLabel(resolved.finalLabel);
@@ -586,9 +595,11 @@ export default function App() {
       });
 
       setStatusToast(
-        resolved.finalSource === 'gemini_generated_rule_checked'
-          ? `✨ تم توليد صياغة لغوية مقيدة ومراجعة (${resolved.finalLabel}) للمستوى (${payload.languageLevel}).`
-          : `✨ تم تطبيق صياغة احتياطية آمنة غير مكررة (${resolved.finalLabel}) للمستوى (${payload.languageLevel}).`
+        resolved.serverMessage
+          ? `⚠️ ${resolved.serverMessage}`
+          : resolved.finalSource === 'gemini_generated_rule_checked'
+          ? `✨ تم توليد صياغة لغوية مقيدة ومراجعة عبر ${activeProviderLabel} (${resolved.finalLabel}) للمستوى (${payload.languageLevel}).`
+          : `✨ تم تطبيق صياغة احتياطية آمنة غير مكررة (${resolved.finalLabel}) للمستوى (${payload.languageLevel}) — ${activeProviderLabel}.`
       );
 
       const evts = await db.logSystemEvent({
@@ -597,7 +608,7 @@ export default function App() {
         step_id: currentStep.step_id,
         event_type: 'PROMPT_SIMPLIFY',
         model_status: resolved.finalStatus,
-        details: `تبسيط لغوي V2.2 (مستوى ${payload.languageLevel} — ${resolved.finalLabel}): "${resolved.finalPrompt}" — ملاحظة التغيير اللغوي: ${resolved.finalNote}`,
+        details: `تبسيط لغوي V2.2 [${activeProviderLabel}] (مستوى ${payload.languageLevel} — ${resolved.finalLabel}): "${resolved.finalPrompt}" — ملاحظة التغيير اللغوي: ${resolved.finalNote}${resolved.serverMessage ? ` — تنبيه: ${resolved.serverMessage}` : ''}`,
       });
       setSystemEvents(evts);
     } catch {

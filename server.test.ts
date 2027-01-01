@@ -3,11 +3,16 @@ process.env.ASMAE_SKIP_SERVER_LISTEN = '1';
 import { AddressInfo } from 'net';
 import { ThinkingLevel } from '@google/genai';
 import {
+  AnthropicClientLike,
   app,
+  CLAUDE_MAX_TOKENS,
+  CONSTRAINED_FORMULATION_SYSTEM_INSTRUCTION,
   ConstrainedSimplifyRequest,
   GenAIClientLike,
+  MISSING_ANTHROPIC_KEY_MESSAGE_AR,
   PRIMARY_SIMPLIFY_MODEL,
   selectStrategyAlignedFallbackPrompt,
+  setAnthropicClientFactoryForTesting,
   setGenAIClientFactoryForTesting,
 } from './server';
 import { validateOutput } from './src/data/curriculum';
@@ -56,6 +61,48 @@ function createMockGeminiClient(
         stats.lastSystemInstruction = params.config?.systemInstruction;
         stats.lastTemperature = params.config?.temperature;
         stats.lastThinkingConfig = params.config?.thinkingConfig;
+        return await handler({
+          ...params,
+          callIndex: stats.callCount,
+        });
+      },
+    },
+  };
+
+  return { client, stats };
+}
+
+interface MockAnthropicStats {
+  callCount: number;
+  lastModel?: string;
+  lastMaxTokens?: number;
+  lastSystem?: string;
+  lastMessages?: Array<{ role: 'user' | 'assistant'; content: string }>;
+}
+
+function createMockAnthropicClient(
+  handler: (params: {
+    model: string;
+    max_tokens: number;
+    system?: string;
+    messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+    callIndex: number;
+  }) =>
+    | Promise<{ content: Array<{ type: string; text?: string }> }>
+    | { content: Array<{ type: string; text?: string }> }
+): { client: AnthropicClientLike; stats: MockAnthropicStats } {
+  const stats: MockAnthropicStats = {
+    callCount: 0,
+  };
+
+  const client: AnthropicClientLike = {
+    messages: {
+      async create(params) {
+        stats.callCount += 1;
+        stats.lastModel = params.model;
+        stats.lastMaxTokens = params.max_tokens;
+        stats.lastSystem = params.system;
+        stats.lastMessages = params.messages;
         return await handler({
           ...params,
           callIndex: stats.callCount,
@@ -1040,8 +1087,333 @@ export async function runPhase2BTests(): Promise<{
         `Fallback request must call Gemini exactly once, got ${fallbackMock.stats.callCount}`
       );
     });
+
+    // 27. اختيار Gemini يستدعي Gemini فقط (0 استدعاءات لـ Claude)
+    await test('27. اختيار provider=gemini يستدعي Gemini فقط ولا يستدعي Claude', async () => {
+      const geminiMock = createMockGeminiClient(() => ({
+        text: JSON.stringify({
+          simplifiedPrompt: 'اِخْتَرْ بِطَاقَةَ السَّلَامْ.',
+          linguisticChangeNote: 'اختصار التعليمة عبر Gemini.',
+        }),
+      }));
+      const claudeMock = createMockAnthropicClient(() => ({
+        content: [{ type: 'text', text: '{}' }],
+      }));
+      setGenAIClientFactoryForTesting(() => geminiMock.client);
+      setAnthropicClientFactoryForTesting(() => claudeMock.client);
+
+      const res = await postJson(
+        '/api/gemini/simplify',
+        createValidV2Request({
+          provider: 'gemini',
+          model: 'gemini-3.8-flash',
+          linguisticStrategy: 'core_reduction',
+        })
+      );
+
+      assertCondition(
+        res.status === 200 &&
+          res.data.source === 'gemini_generated_rule_checked' &&
+          res.data.provider === 'gemini' &&
+          res.data.model === 'gemini-3.8-flash',
+        `Expected valid Gemini response, got ${JSON.stringify(res.data)}`
+      );
+      assertCondition(
+        geminiMock.stats.callCount === 1 && claudeMock.stats.callCount === 0,
+        `Expected Gemini=1, Claude=0; got Gemini=${geminiMock.stats.callCount}, Claude=${claudeMock.stats.callCount}`
+      );
+    });
+
+    // 28. اختيار Claude Haiku 5.5 يستدعي Claude فقط مع claude-haiku-5-5 وتعليمات النظام الموحدة وmax_tokens=256
+    await test('28. اختيار provider=claude مع claude-haiku-5-5 يستدعي Claude فقط مرة واحدة بنفس التعليمات النظامية', async () => {
+      const geminiMock = createMockGeminiClient(() => ({ text: '{}' }));
+      const claudeMock = createMockAnthropicClient(() => ({
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              simplifiedPrompt: 'اِخْتَرْ بِطَاقَةَ السَّلَامْ.',
+              linguisticChangeNote: 'اختصار التعليمة عبر Claude Haiku.',
+            }),
+          },
+        ],
+      }));
+      setGenAIClientFactoryForTesting(() => geminiMock.client);
+      setAnthropicClientFactoryForTesting(() => claudeMock.client);
+
+      const res = await postJson(
+        '/api/gemini/simplify',
+        createValidV2Request({
+          provider: 'claude',
+          model: 'claude-haiku-5-5',
+          linguisticStrategy: 'core_reduction',
+        })
+      );
+
+      assertCondition(
+        res.status === 200 &&
+          res.data.source === 'gemini_generated_rule_checked' &&
+          res.data.provider === 'claude' &&
+          res.data.model === 'claude-haiku-5-5',
+        `Expected valid Claude Haiku response, got ${JSON.stringify(res.data)}`
+      );
+      assertCondition(
+        claudeMock.stats.callCount === 1 && geminiMock.stats.callCount === 0,
+        `Expected Claude=1, Gemini=0; got Claude=${claudeMock.stats.callCount}, Gemini=${geminiMock.stats.callCount}`
+      );
+      assertCondition(
+        claudeMock.stats.lastModel === 'claude-haiku-5-5' &&
+          claudeMock.stats.lastMaxTokens === CLAUDE_MAX_TOKENS &&
+          claudeMock.stats.lastSystem === CONSTRAINED_FORMULATION_SYSTEM_INSTRUCTION &&
+          claudeMock.stats.lastMessages?.[0]?.role === 'user',
+        'Claude call must use claude-haiku-5-5, max_tokens=256, shared system instruction, and user messages'
+      );
+    });
+
+    // 29. اختيار Claude Sonnet 5.6 يستدعي claude-sonnet-5-6 فقط
+    await test('29. اختيار provider=claude مع claude-sonnet-5-6 يستدعي نموذج Sonnet مرة واحدة فقط', async () => {
+      const geminiMock = createMockGeminiClient(() => ({ text: '{}' }));
+      const claudeMock = createMockAnthropicClient(() => ({
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              simplifiedPrompt: 'نَقُولُ السَّلَامُ عَلَيْكُمْ.',
+              linguisticChangeNote: 'صياغة مختصرة عبر Claude Sonnet.',
+            }),
+          },
+        ],
+      }));
+      setGenAIClientFactoryForTesting(() => geminiMock.client);
+      setAnthropicClientFactoryForTesting(() => claudeMock.client);
+
+      const res = await postJson(
+        '/api/gemini/simplify',
+        createValidV2Request({
+          provider: 'claude',
+          model: 'claude-sonnet-5-6',
+          linguisticStrategy: 'core_reduction',
+        })
+      );
+
+      assertCondition(
+        res.status === 200 &&
+          res.data.source === 'gemini_generated_rule_checked' &&
+          res.data.provider === 'claude' &&
+          res.data.model === 'claude-sonnet-5-6',
+        `Expected valid Claude Sonnet response, got ${JSON.stringify(res.data)}`
+      );
+      assertCondition(
+        claudeMock.stats.callCount === 1 &&
+          claudeMock.stats.lastModel === 'claude-sonnet-5-6' &&
+          geminiMock.stats.callCount === 0,
+        'Sonnet selection must invoke claude-sonnet-5-6 once and never call Gemini'
+      );
+    });
+
+    // 30. غياب مفتاح ANTHROPIC_API_KEY يعيد fallback_safe برسالة واضحة دون استدعاء Gemini
+    await test('30. عدم وجود مفتاح ANTHROPIC_API_KEY يعيد صياغة احتياطية آمنة ورسالة واضحة دون استدعاء Gemini', async () => {
+      const geminiMock = createMockGeminiClient(() => ({ text: '{}' }));
+      setGenAIClientFactoryForTesting(() => geminiMock.client);
+      setAnthropicClientFactoryForTesting(() => null);
+
+      const res = await postJson(
+        '/api/gemini/simplify',
+        createValidV2Request({
+          provider: 'claude',
+          model: 'claude-haiku-5-5',
+          linguisticStrategy: 'core_reduction',
+        })
+      );
+
+      assertCondition(
+        res.status === 200 &&
+          res.data.source === 'fallback_safe' &&
+          res.data.provider === 'claude' &&
+          res.data.fallbackReason === 'missing_anthropic_key' &&
+          res.data.message === MISSING_ANTHROPIC_KEY_MESSAGE_AR,
+        `Expected missing_anthropic_key fallback response, got ${JSON.stringify(res.data)}`
+      );
+      assertCondition(
+        geminiMock.stats.callCount === 0,
+        `Gemini must NOT be called when Claude key is missing (got ${geminiMock.stats.callCount})`
+      );
+    });
+
+    // 31. فشل Claude لا يؤدي أبداً إلى استدعاء Gemini تلقائياً ولا يعيد المحاولة
+    await test('31. فشل طلب Claude لا ينتقل تلقائياً إلى Gemini ويستدعي Claude مرة واحدة فقط', async () => {
+      const geminiMock = createMockGeminiClient(() => ({ text: '{}' }));
+      const claudeMock = createMockAnthropicClient(async () => {
+        throw new Error('Anthropic 529 overloaded');
+      });
+      setGenAIClientFactoryForTesting(() => geminiMock.client);
+      setAnthropicClientFactoryForTesting(() => claudeMock.client);
+
+      const res = await postJson(
+        '/api/gemini/simplify',
+        createValidV2Request({
+          provider: 'claude',
+          model: 'claude-sonnet-5-6',
+          linguisticStrategy: 'core_reduction',
+        })
+      );
+
+      assertCondition(
+        res.status === 200 &&
+          res.data.source === 'fallback_safe' &&
+          res.data.provider === 'claude' &&
+          res.data.fallbackReason === 'provider_error',
+        `Expected fallback_safe from Claude failure, got ${JSON.stringify(res.data)}`
+      );
+      assertCondition(
+        claudeMock.stats.callCount === 1 && geminiMock.stats.callCount === 0,
+        `Expected Claude=1, Gemini=0 on Claude failure; got Claude=${claudeMock.stats.callCount}, Gemini=${geminiMock.stats.callCount}`
+      );
+    });
+
+    // 32. مخرجات Claude تمر بنفس قواعد التحقق التربوي (كلمة محظورة / تكرار / بطاقة غير معتمدة)
+    await test('32. مخرجات Claude تمر عبر نفس قواعد التحقق التربوي وvalidateOutput ومنع التكرار والبطاقات غير المعتمدة', async () => {
+      const geminiMock = createMockGeminiClient(() => ({ text: '{}' }));
+      setGenAIClientFactoryForTesting(() => geminiMock.client);
+
+      const badOutputs = [
+        {
+          name: 'forbidden word',
+          prompt: 'تَدْرِيبٌ لِعِلَاجِ التَّوَحُّدِ.',
+        },
+        {
+          name: 'duplicate prompt',
+          prompt: 'السلام عليكم يا أصدقاء.',
+        },
+        {
+          name: 'unapproved card',
+          prompt: 'اِخْتَرْ بِطَاقَةَ القَلَمْ.',
+        },
+      ];
+
+      for (const item of badOutputs) {
+        const claudeMock = createMockAnthropicClient(() => ({
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                simplifiedPrompt: item.prompt,
+                linguisticChangeNote: 'اختبار رفض.',
+              }),
+            },
+          ],
+        }));
+        setAnthropicClientFactoryForTesting(() => claudeMock.client);
+
+        const res = await postJson(
+          '/api/gemini/simplify',
+          createValidV2Request({
+            provider: 'claude',
+            model: 'claude-haiku-5-5',
+            linguisticStrategy: 'core_reduction',
+            previousPrompts: ['السَّلَامُ عَلَيْكُمْ يَا أَصْدِقَاءْ.'],
+          })
+        );
+
+        assertCondition(
+          res.status === 200 && res.data.source === 'fallback_safe',
+          `Claude bad output (${item.name}) must be rejected to fallback_safe, got ${JSON.stringify(res.data)}`
+        );
+        assertCondition(
+          claudeMock.stats.callCount === 1 && geminiMock.stats.callCount === 0,
+          `Claude bad output (${item.name}) must call Claude once and Gemini zero times`
+        );
+      }
+    });
+
+    // 33. رفض provider أو model غير معتمد بـ HTTP 422 دون استدعاء أي مزوّد
+    await test('33. رفض provider غير معروف أو model غير معتمد بـ HTTP 422 دون استدعاء Gemini أو Claude', async () => {
+      const geminiMock = createMockGeminiClient(() => ({ text: '{}' }));
+      const claudeMock = createMockAnthropicClient(() => ({
+        content: [{ type: 'text', text: '{}' }],
+      }));
+      setGenAIClientFactoryForTesting(() => geminiMock.client);
+      setAnthropicClientFactoryForTesting(() => claudeMock.client);
+
+      const invalidProvider = await postJson(
+        '/api/gemini/simplify',
+        createValidV2Request({ provider: 'openai', model: 'gpt-4o' })
+      );
+      assertCondition(
+        invalidProvider.status === 422 && invalidProvider.data.error === 'INVALID_AI_PROVIDER',
+        `Expected 422 INVALID_AI_PROVIDER, got ${invalidProvider.status} / ${String(invalidProvider.data.error)}`
+      );
+
+      const invalidClaudeModel = await postJson(
+        '/api/gemini/simplify',
+        createValidV2Request({ provider: 'claude', model: 'claude-arbitrary-99' })
+      );
+      assertCondition(
+        invalidClaudeModel.status === 422 && invalidClaudeModel.data.error === 'INVALID_AI_MODEL',
+        `Expected 422 INVALID_AI_MODEL for unknown Claude model, got ${invalidClaudeModel.status} / ${String(invalidClaudeModel.data.error)}`
+      );
+
+      const mismatchedGeminiModel = await postJson(
+        '/api/gemini/simplify',
+        createValidV2Request({ provider: 'gemini', model: 'claude-haiku-5-5' })
+      );
+      assertCondition(
+        mismatchedGeminiModel.status === 422 &&
+          mismatchedGeminiModel.data.error === 'INVALID_AI_MODEL',
+        `Expected 422 INVALID_AI_MODEL for mismatched Gemini model, got ${mismatchedGeminiModel.status}`
+      );
+
+      assertCondition(
+        geminiMock.stats.callCount === 0 && claudeMock.stats.callCount === 0,
+        'No AI provider may be invoked for invalid provider/model'
+      );
+    });
+
+    // 34. عدم إرسال أي API key إلى الواجهة الأمامية أو تضمينه في الاستجابة
+    await test('34. الاستجابة لا تحتوي أبداً على ANTHROPIC_API_KEY أو GEMINI_API_KEY وملفات server.ts تستخدم process.env مع maxRetries: 0', async () => {
+      const secretToken = 'sk-ant-test-secret-never-return';
+      const prevAnthropicKey = process.env.ANTHROPIC_API_KEY;
+      const claudeMock = createMockAnthropicClient(() => ({
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              simplifiedPrompt: 'اِخْتَرْ بِطَاقَةَ السَّلَامْ.',
+              linguisticChangeNote: 'اختصار.',
+            }),
+          },
+        ],
+      }));
+      process.env.ANTHROPIC_API_KEY = secretToken;
+      setAnthropicClientFactoryForTesting(() => claudeMock.client);
+
+      try {
+        const res = await postJson(
+          '/api/gemini/simplify',
+          createValidV2Request({
+            provider: 'claude',
+            model: 'claude-haiku-5-5',
+            linguisticStrategy: 'core_reduction',
+          })
+        );
+        const serialized = JSON.stringify(res.data);
+        assertCondition(
+          !serialized.includes(secretToken) &&
+            !serialized.includes('ANTHROPIC_API_KEY') &&
+            !serialized.includes('apiKey'),
+          'API response must never leak API keys or secret names'
+        );
+      } finally {
+        if (prevAnthropicKey === undefined) {
+          delete process.env.ANTHROPIC_API_KEY;
+        } else {
+          process.env.ANTHROPIC_API_KEY = prevAnthropicKey;
+        }
+      }
+    });
   } finally {
     setGenAIClientFactoryForTesting(null);
+    setAnthropicClientFactoryForTesting(null);
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 

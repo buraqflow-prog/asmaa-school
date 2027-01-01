@@ -2,6 +2,7 @@ import express from 'express';
 import path from 'path';
 import dotenv from 'dotenv';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import Anthropic from '@anthropic-ai/sdk';
 import {
   ACTIVITIES_CURRICULUM,
   CLASSROOM_PARTICIPATION_ANIMALS_STEP1_FALLBACKS,
@@ -130,6 +131,57 @@ export function getGenAIClient(): GenAIClientLike | null {
   });
 }
 
+export type AIProviderId = 'gemini' | 'claude';
+export const DEFAULT_CLAUDE_MODEL = 'claude-haiku-5-5';
+export const ALLOWED_GEMINI_MODELS = ['gemini-3.8-flash'] as const;
+export const ALLOWED_CLAUDE_MODELS = [
+  'claude-haiku-5-5',
+  'claude-sonnet-5-6',
+] as const;
+
+export const CLAUDE_MAX_TOKENS = 256;
+export const MISSING_ANTHROPIC_KEY_MESSAGE_AR =
+  'مفتاح Anthropic Claude (ANTHROPIC_API_KEY) غير مضبوط في إعدادات أسرار الخادم. تم استخدام الصياغة الاحتياطية المحلية الآمنة دون استدعاء Gemini.';
+
+export interface AnthropicClientLike {
+  messages: {
+    create(params: {
+      model: string;
+      max_tokens: number;
+      system?: string;
+      messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+    }): Promise<{
+      content: Array<{ type: string; text?: string }>;
+    }>;
+  };
+}
+
+let customAnthropicClientFactory: (() => AnthropicClientLike | null) | null = null;
+
+/**
+ * Allows injecting a mock Anthropic client during automated server unit tests
+ * without consuming real Anthropic API quota.
+ */
+export function setAnthropicClientFactoryForTesting(
+  factory: (() => AnthropicClientLike | null) | null
+): void {
+  customAnthropicClientFactory = factory;
+}
+
+export function getAnthropicClient(): AnthropicClientLike | null {
+  if (customAnthropicClientFactory) {
+    return customAnthropicClientFactory();
+  }
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  if (!apiKey || apiKey === 'MY_ANTHROPIC_API_KEY') {
+    return null;
+  }
+  return new Anthropic({
+    apiKey,
+    maxRetries: 0,
+  });
+}
+
 // ==================== V2.2 CONSTRAINED FORMULATION CONTRACT & VALIDATION ====================
 
 export const ALLOWED_LINGUISTIC_STRATEGIES: readonly LinguisticStrategyId[] = [
@@ -219,6 +271,8 @@ export const VERBAL_SPEECH_DEMAND_PATTERNS: readonly RegExp[] = [
 ];
 
 export interface ConstrainedSimplifyRequest {
+  provider?: AIProviderId;
+  model?: string;
   activityId: ActivityId;
   variation: string;
   stepId: number;
@@ -241,6 +295,10 @@ export interface ConstrainedSimplifyResponse {
   simplifiedPrompt: string;
   linguisticChangeNote: string;
   source: 'gemini_generated_rule_checked' | 'fallback_safe';
+  provider?: AIProviderId;
+  model?: string;
+  fallbackReason?: 'missing_anthropic_key' | 'provider_error';
+  message?: string;
 }
 
 export interface ContractValidationResult {
@@ -682,10 +740,50 @@ export function validateConstrainedSimplifyRequest(
         .map((p) => p.trim())
     : [];
 
+  // Strict AI provider and model allowlist validation (never trust unvalidated client model IDs)
+  let provider: AIProviderId = 'gemini';
+  if (rawBody.provider !== undefined && rawBody.provider !== null && rawBody.provider !== '') {
+    if (rawBody.provider !== 'gemini' && rawBody.provider !== 'claude') {
+      return {
+        valid: false,
+        statusCode: 422,
+        errorCode: 'INVALID_AI_PROVIDER',
+        errorMessage: 'مزوّد الذكاء الاصطناعي (provider) غير معتمد. القيم المسموحة حصراً: gemini أو claude.',
+      };
+    }
+    provider = rawBody.provider;
+  }
+
+  let model: string = provider === 'claude' ? DEFAULT_CLAUDE_MODEL : PRIMARY_SIMPLIFY_MODEL;
+  if (rawBody.model !== undefined && rawBody.model !== null && rawBody.model !== '') {
+    if (typeof rawBody.model !== 'string') {
+      return {
+        valid: false,
+        statusCode: 422,
+        errorCode: 'INVALID_AI_MODEL',
+        errorMessage: 'معرّف النموذج (model) يجب أن يكون نصاً من القائمة المعتمدة.',
+      };
+    }
+    const candidateModel = rawBody.model.trim();
+    const allowedModels: readonly string[] =
+      provider === 'claude' ? ALLOWED_CLAUDE_MODELS : ALLOWED_GEMINI_MODELS;
+    if (!allowedModels.includes(candidateModel)) {
+      return {
+        valid: false,
+        statusCode: 422,
+        errorCode: 'INVALID_AI_MODEL',
+        errorMessage: `النموذج (${candidateModel}) غير معتمد للمزوّد (${provider}). النماذج المسموحة: ${allowedModels.join(', ')}.`,
+      };
+    }
+    model = candidateModel;
+  }
+
   return {
     valid: true,
     statusCode: 200,
     normalizedRequest: {
+      provider,
+      model,
       activityId: activityId as ActivityId,
       variation,
       stepId,
@@ -936,22 +1034,7 @@ export function selectStrategyAlignedFallbackPrompt(
 
 export const PRIMARY_SIMPLIFY_MODEL = 'gemini-3.8-flash';
 
-/**
- * Executes the v2.2 Constrained Linguistic Formulation via Gemini.
- * - Executes ONLY the strategy provided by the Adaptive Engine / deterministic selector (`req.linguisticStrategy`).
- * - Never selects a strategy by `attemptIndex`.
- * - Calls `PRIMARY_SIMPLIFY_MODEL` (`gemini-3.8-flash`) strictly ONCE per request (no sequential multi-model fallback or same-model retry).
- * - Validates output through `verifyConstrainedCandidateOutput` (`validateOutput` + duplicate check + card/mode check).
- * - Falls back directly to `selectStrategyAlignedFallbackPrompt(req)` on any error, invalid response, or rejected output.
- */
-export async function generateRuleCheckedSimplifiedPrompt(
-  req: ConstrainedSimplifyRequest
-): Promise<ConstrainedSimplifyResponse> {
-  const ai = getGenAIClient();
-  if (!ai) {
-    return selectStrategyAlignedFallbackPrompt(req);
-  }
-
+function buildConstrainedUserTaskPrompt(req: ConstrainedSimplifyRequest): string {
   const strategyInfo = STRATEGY_DIRECTIVES[req.linguisticStrategy];
   const allPrevious = Array.from(
     new Set([req.originalPrompt, ...(req.previousPrompts || [])].filter(Boolean))
@@ -969,7 +1052,7 @@ export async function generateRuleCheckedSimplifiedPrompt(
     ? `- البطاقة المستهدفة في هذه الخطوة: "${req.targetCardLabel}"`
     : `- البطاقات المعتمدة المتاحة: (${req.approvedCardsList.join('، ')})`;
 
-  const userTaskPrompt = `نفّذ صياغة لغوية مبسطة للتعليمة التالية وفق العقد المقيد:
+  return `نفّذ صياغة لغوية مبسطة للتعليمة التالية وفق العقد المقيد:
 
 1. الهدف التعليمي الثابت (يُمنع تغييره):
 - معرف الهدف: ${req.objectiveId}
@@ -996,10 +1079,144 @@ ${forbiddenPreviousList}
   "simplifiedPrompt": "الجملة المبسطة المشكولة مع تسكين أواخر الكلمات (ْ)، جملة أو جملتان كحد أقصى وبما لا يتجاوز 15 كلمة",
   "linguisticChangeNote": "وصف تقني مختصر في سطر واحد يوضح التعديل اللغوي المنفذ (مثل: اختصار التعليمة إلى فعل مباشر واسم البطاقة)"
 }`;
+}
+
+function parseAndVerifyConstrainedJsonOutput(
+  rawText: string,
+  req: ConstrainedSimplifyRequest,
+  meta: { provider: AIProviderId; model: string }
+): ConstrainedSimplifyResponse {
+  const strategyInfo = STRATEGY_DIRECTIVES[req.linguisticStrategy];
+  const fallbackWithMeta = (
+    fallbackReason: 'provider_error'
+  ): ConstrainedSimplifyResponse => ({
+    ...selectStrategyAlignedFallbackPrompt(req),
+    provider: meta.provider,
+    model: meta.model,
+    fallbackReason,
+  });
+
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    return fallbackWithMeta('provider_error');
+  }
+
+  const jsonMatch = trimmed.match(/\{[\s\S]*\}/);
+  if (!jsonMatch) {
+    return fallbackWithMeta('provider_error');
+  }
+
+  let parsedObj: Record<string, unknown>;
+  try {
+    parsedObj = JSON.parse(jsonMatch[0]) as Record<string, unknown>;
+  } catch {
+    return fallbackWithMeta('provider_error');
+  }
+
+  const parsedPrompt =
+    typeof parsedObj.simplifiedPrompt === 'string'
+      ? parsedObj.simplifiedPrompt.trim()
+      : '';
+  if (!parsedPrompt) {
+    return fallbackWithMeta('provider_error');
+  }
+
+  const parsedNote =
+    typeof parsedObj.linguisticChangeNote === 'string' &&
+    parsedObj.linguisticChangeNote.trim().length > 0
+      ? parsedObj.linguisticChangeNote.trim()
+      : strategyInfo.defaultTechnicalNoteAr;
+
+  const verification = verifyConstrainedCandidateOutput({
+    candidateText: parsedPrompt,
+    req,
+  });
+
+  if (verification.valid) {
+    return {
+      simplifiedPrompt: verification.cleanedText,
+      linguisticChangeNote: parsedNote,
+      source: 'gemini_generated_rule_checked',
+      provider: meta.provider,
+      model: meta.model,
+    };
+  }
+
+  return fallbackWithMeta('provider_error');
+}
+
+async function generateWithClaude(
+  req: ConstrainedSimplifyRequest
+): Promise<ConstrainedSimplifyResponse> {
+  const resolvedModel =
+    req.model && (ALLOWED_CLAUDE_MODELS as readonly string[]).includes(req.model)
+      ? req.model
+      : DEFAULT_CLAUDE_MODEL;
+
+  const client = getAnthropicClient();
+  if (!client) {
+    return {
+      ...selectStrategyAlignedFallbackPrompt(req),
+      provider: 'claude',
+      model: resolvedModel,
+      fallbackReason: 'missing_anthropic_key',
+      message: MISSING_ANTHROPIC_KEY_MESSAGE_AR,
+    };
+  }
+
+  const userTaskPrompt = buildConstrainedUserTaskPrompt(req);
+
+  try {
+    // Note: @anthropic-ai/sdk v1.25.0 omits `temperature` on Claude 5.x Messages API params;
+    // system instruction goes in `system`, task in `messages`, max_tokens=256, maxRetries=0.
+    const response = await client.messages.create({
+      model: resolvedModel,
+      max_tokens: CLAUDE_MAX_TOKENS,
+      system: CONSTRAINED_FORMULATION_SYSTEM_INSTRUCTION,
+      messages: [{ role: 'user', content: userTaskPrompt }],
+    });
+
+    const rawText = Array.isArray(response.content)
+      ? response.content
+          .filter((block) => block.type === 'text' && typeof block.text === 'string')
+          .map((block) => block.text as string)
+          .join('')
+      : '';
+
+    return parseAndVerifyConstrainedJsonOutput(rawText, req, {
+      provider: 'claude',
+      model: resolvedModel,
+    });
+  } catch {
+    // Strict isolation: NEVER fall back from Claude to Gemini
+    return {
+      ...selectStrategyAlignedFallbackPrompt(req),
+      provider: 'claude',
+      model: resolvedModel,
+      fallbackReason: 'provider_error',
+    };
+  }
+}
+
+async function generateWithGemini(
+  req: ConstrainedSimplifyRequest
+): Promise<ConstrainedSimplifyResponse> {
+  const resolvedModel = PRIMARY_SIMPLIFY_MODEL;
+  const ai = getGenAIClient();
+  if (!ai) {
+    return {
+      ...selectStrategyAlignedFallbackPrompt(req),
+      provider: 'gemini',
+      model: resolvedModel,
+      fallbackReason: 'provider_error',
+    };
+  }
+
+  const userTaskPrompt = buildConstrainedUserTaskPrompt(req);
 
   try {
     const response = await ai.models.generateContent({
-      model: PRIMARY_SIMPLIFY_MODEL,
+      model: resolvedModel,
       contents: userTaskPrompt,
       config: {
         systemInstruction: CONSTRAINED_FORMULATION_SYSTEM_INSTRUCTION,
@@ -1010,48 +1227,34 @@ ${forbiddenPreviousList}
       },
     });
 
-    const rawText = (response.text || '').trim();
-    if (!rawText) {
-      return selectStrategyAlignedFallbackPrompt(req);
-    }
-
-    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) {
-      return selectStrategyAlignedFallbackPrompt(req);
-    }
-
-    const parsedObj = JSON.parse(jsonMatch[0]) as Record<string, unknown>;
-    const parsedPrompt =
-      typeof parsedObj.simplifiedPrompt === 'string'
-        ? parsedObj.simplifiedPrompt.trim()
-        : '';
-    if (!parsedPrompt) {
-      return selectStrategyAlignedFallbackPrompt(req);
-    }
-
-    const parsedNote =
-      typeof parsedObj.linguisticChangeNote === 'string' &&
-      parsedObj.linguisticChangeNote.trim().length > 0
-        ? parsedObj.linguisticChangeNote.trim()
-        : strategyInfo.defaultTechnicalNoteAr;
-
-    const verification = verifyConstrainedCandidateOutput({
-      candidateText: parsedPrompt,
-      req,
+    return parseAndVerifyConstrainedJsonOutput(response.text || '', req, {
+      provider: 'gemini',
+      model: resolvedModel,
     });
-
-    if (verification.valid) {
-      return {
-        simplifiedPrompt: verification.cleanedText,
-        linguisticChangeNote: parsedNote,
-        source: 'gemini_generated_rule_checked',
-      };
-    }
   } catch {
-    return selectStrategyAlignedFallbackPrompt(req);
+    return {
+      ...selectStrategyAlignedFallbackPrompt(req),
+      provider: 'gemini',
+      model: resolvedModel,
+      fallbackReason: 'provider_error',
+    };
   }
+}
 
-  return selectStrategyAlignedFallbackPrompt(req);
+/**
+ * Executes the v2.2 Constrained Linguistic Formulation via the explicitly selected provider
+ * (`gemini` default or `claude`).
+ * - Both providers share the exact same system instruction, task prompt, safety filter, and output verifier.
+ * - Each request calls the selected provider strictly ONCE (no retries, no cross-provider fallback).
+ * - Falls back directly to `selectStrategyAlignedFallbackPrompt(req)` on missing key, error, or rejected output.
+ */
+export async function generateRuleCheckedSimplifiedPrompt(
+  req: ConstrainedSimplifyRequest
+): Promise<ConstrainedSimplifyResponse> {
+  if (req.provider === 'claude') {
+    return generateWithClaude(req);
+  }
+  return generateWithGemini(req);
 }
 
 // ==================== LEGACY ADAPTER (FOR UN-UPDATED App.tsx PRIOR TO PHASE 3) ====================

@@ -3,9 +3,17 @@ import * as path from 'node:path';
 import { ACTIVITIES_CURRICULUM } from '../data/curriculum';
 import { ChildProfile, StepDefinition } from '../types';
 import {
+  AI_PROVIDER_STORAGE_KEYS,
+  CLAUDE_MODEL_OPTIONS,
+  DEFAULT_AI_PROVIDER,
+  DEFAULT_CLAUDE_MODEL,
+  DEFAULT_GEMINI_MODEL,
   INVALID_CHILD_FOR_SIMPLIFY_MESSAGE_AR,
   buildConstrainedSimplifyPayload,
+  getSavedAIProviderConfig,
+  normalizeAIProviderConfig,
   resolveV2SimplifyResponse,
+  saveAIProviderConfig,
   selectDeterministicV2Strategy,
   validateChildLevelForSimplify,
 } from './simplifyRequestService';
@@ -528,6 +536,147 @@ async function runTests() {
       assertCondition(
         handlerSrc.includes('finally {\n      setIsSimplifying(false);\n    }'),
         'handleSimplifyWithGemini must reset isSimplifying=false in finally block'
+      );
+    }
+  );
+
+  // 9. AI provider default (Gemini), persistence (Haiku/Sonnet), missing-key notice, and no frontend key/SDK
+  await testCase(
+    '9. AI provider defaults to Gemini, persists Claude Haiku/Sonnet in localStorage, surfaces missing-key fallback message, and keeps Anthropic SDK/keys out of frontend files',
+    async () => {
+      assertCondition(
+        DEFAULT_AI_PROVIDER === 'gemini' &&
+          DEFAULT_GEMINI_MODEL === 'gemini-3.8-flash' &&
+          DEFAULT_CLAUDE_MODEL === 'claude-haiku-5-5',
+        'Defaults must be Gemini (gemini-3.8-flash) and Claude Haiku 5.5 (claude-haiku-5-5)'
+      );
+
+      const store = new Map<string, string>();
+      const prevWindow = (globalThis as { window?: unknown }).window;
+      (globalThis as { window?: unknown }).window = {
+        localStorage: {
+          getItem: (k: string) => store.get(k) ?? null,
+          setItem: (k: string, v: string) => {
+            store.set(k, v);
+          },
+        },
+      };
+
+      try {
+        // Fresh open -> Gemini default
+        const initial = getSavedAIProviderConfig();
+        assertCondition(
+          initial.provider === 'gemini' && initial.model === 'gemini-3.8-flash',
+          `Fresh provider config must default to Gemini, got ${JSON.stringify(initial)}`
+        );
+
+        // Save Claude with unknown model -> normalized to claude-haiku-5-5
+        const savedClaudeDefault = saveAIProviderConfig({
+          provider: 'claude',
+          model: 'unknown-model',
+        });
+        assertCondition(
+          savedClaudeDefault.provider === 'claude' &&
+            savedClaudeDefault.model === 'claude-haiku-5-5',
+          'Claude without valid model must default to claude-haiku-5-5'
+        );
+
+        // Save Claude Sonnet -> persists after reload
+        saveAIProviderConfig({ provider: 'claude', model: 'claude-sonnet-5-6' });
+        const reloaded = getSavedAIProviderConfig();
+        assertCondition(
+          reloaded.provider === 'claude' &&
+            reloaded.model === 'claude-sonnet-5-6' &&
+            store.get(AI_PROVIDER_STORAGE_KEYS.provider) === 'claude' &&
+            store.get(AI_PROVIDER_STORAGE_KEYS.model) === 'claude-sonnet-5-6',
+          `Claude Sonnet selection must persist in localStorage, got ${JSON.stringify(reloaded)}`
+        );
+
+        // Invalid stored provider falls back to Gemini
+        store.set(AI_PROVIDER_STORAGE_KEYS.provider, 'invalid-provider');
+        const normalizedInvalid = getSavedAIProviderConfig();
+        assertCondition(
+          normalizedInvalid.provider === 'gemini' &&
+            normalizedInvalid.model === 'gemini-3.8-flash',
+          'Invalid stored provider must normalize back to Gemini default'
+        );
+
+        // Payload includes provider and model
+        const built = buildConstrainedSimplifyPayload({
+          activityId: 'greeting',
+          variation: GREETING_VARIATION.variationId,
+          step: GREETING_STEP_2,
+          originalPrompt: GREETING_STEP_2.defaultPrompt,
+          child: VERBAL_CHILD,
+          attemptIndex: 0,
+          previousPrompts: [],
+          activeSessionPolicy: { allowRhythmicClozeForNonVerbal: false },
+          providerConfig: normalizeAIProviderConfig({
+            provider: 'claude',
+            model: 'claude-sonnet-5-6',
+          }),
+        });
+        assertCondition(
+          built.ready &&
+            built.payload.provider === 'claude' &&
+            built.payload.model === 'claude-sonnet-5-6',
+          'Payload must include selected provider and model'
+        );
+      } finally {
+        (globalThis as { window?: unknown }).window = prevWindow;
+      }
+
+      // Response resolution propagates missing-key message and provider/model metadata
+      const resolvedMissingKey = resolveV2SimplifyResponse({
+        data: {
+          simplifiedPrompt: 'أَهْلاً بِكُمْ.',
+          linguisticChangeNote: 'صياغة احتياطية.',
+          source: 'fallback_safe',
+          provider: 'claude',
+          model: 'claude-haiku-5-5',
+          fallbackReason: 'missing_anthropic_key',
+          message: 'مفتاح Anthropic Claude غير مضبوط.',
+        },
+        historyToBlock: [],
+        fallbackPrompt: 'أَهْلاً بِكُمْ.',
+        fallbackNote: 'صياغة احتياطية.',
+        fallbackLabel: 'بديل آمن',
+        selectedStrategyLabel: 'اختصار التعليمة المحورية (core_reduction)',
+      });
+      assertCondition(
+        resolvedMissingKey.provider === 'claude' &&
+          resolvedMissingKey.model === 'claude-haiku-5-5' &&
+          resolvedMissingKey.fallbackReason === 'missing_anthropic_key' &&
+          resolvedMissingKey.serverMessage === 'مفتاح Anthropic Claude غير مضبوط.',
+        'resolveV2SimplifyResponse must forward provider, model, fallbackReason, and serverMessage'
+      );
+
+      // Verify Anthropic SDK & API key never appear in frontend code
+      for (const relPath of [
+        'src/App.tsx',
+        'src/components/ProfilesAndSettingsView.tsx',
+        'src/services/simplifyRequestService.ts',
+      ]) {
+        const content = fs.readFileSync(path.resolve(process.cwd(), relPath), 'utf8');
+        assertCondition(
+          !content.includes('@anthropic-ai/sdk') &&
+            !content.includes('process.env.ANTHROPIC_API_KEY') &&
+            !content.includes('sk-ant-'),
+          `Frontend file ${relPath} must never import @anthropic-ai/sdk or contain/read ANTHROPIC_API_KEY`
+        );
+      }
+
+      const settingsSrc = fs.readFileSync(
+        path.resolve(process.cwd(), 'src/components/ProfilesAndSettingsView.tsx'),
+        'utf8'
+      );
+      const claudeModelIds = CLAUDE_MODEL_OPTIONS.map((o) => o.id);
+      assertCondition(
+        claudeModelIds.includes('claude-haiku-5-5') &&
+          claudeModelIds.includes('claude-sonnet-5-6') &&
+          settingsSrc.includes('محرك التبسيط اللغوي — AI Provider') &&
+          settingsSrc.includes('CLAUDE_MODEL_OPTIONS'),
+        'ProfilesAndSettingsView must render the AI Provider section with Haiku 5.5 and Sonnet 5.6'
       );
     }
   );

@@ -25,6 +25,14 @@ import {
   speechService,
 } from '../services/speech';
 import {
+  AIProviderConfig,
+  CLAUDE_MODEL_OPTIONS,
+  DEFAULT_CLAUDE_MODEL,
+  DEFAULT_GEMINI_MODEL,
+  getSavedAIProviderConfig,
+  saveAIProviderConfig,
+} from '../services/simplifyRequestService';
+import {
   UserPlus,
   ShieldCheck,
   ShieldAlert,
@@ -40,6 +48,7 @@ import {
   SlidersHorizontal,
   RotateCcw,
   AlertTriangle,
+  Sparkles,
 } from 'lucide-react';
 
 export interface SavePolicyResponse {
@@ -198,6 +207,27 @@ export const ProfilesAndSettingsView: React.FC<ProfilesAndSettingsViewProps> = (
     }
     return DEFAULT_VOICE_ID;
   });
+
+  // AI Provider Selection State (persisted in localStorage; Gemini is default)
+  const [aiProviderConfig, setAiProviderConfig] = useState<AIProviderConfig>(() =>
+    getSavedAIProviderConfig()
+  );
+
+  const handleSelectAIProvider = (provider: AIProviderConfig['provider']) => {
+    const nextModel =
+      provider === 'claude'
+        ? aiProviderConfig.provider === 'claude'
+          ? aiProviderConfig.model
+          : DEFAULT_CLAUDE_MODEL
+        : DEFAULT_GEMINI_MODEL;
+    const saved = saveAIProviderConfig({ provider, model: nextModel });
+    setAiProviderConfig(saved);
+  };
+
+  const handleSelectClaudeModel = (modelId: (typeof CLAUDE_MODEL_OPTIONS)[number]['id']) => {
+    const saved = saveAIProviderConfig({ provider: 'claude', model: modelId });
+    setAiProviderConfig(saved);
+  };
 
   const [showAdvancedTools, setShowAdvancedTools] = useState(false);
   const [testInput, setTestInput] = useState(PRESET_FILTER_TESTS[0].text);
@@ -596,6 +626,116 @@ export const ProfilesAndSettingsView: React.FC<ProfilesAndSettingsViewProps> = (
           })}
         </div>
       </div>
+
+      {/* AI Provider Selection Section */}
+      <section
+        aria-label="محرك التبسيط اللغوي — AI Provider"
+        className="bg-white rounded-2xl border-2 border-[#457B9D]/40 p-6 space-y-5 shadow-xs"
+      >
+        <div className="space-y-1 border-b border-slate-100 pb-4">
+          <h2 className="text-lg font-bold text-[#1D3557] flex items-center gap-2">
+            <Sparkles className="w-5 h-5 text-[#457B9D] shrink-0" />
+            <span>محرك التبسيط اللغوي — AI Provider</span>
+          </h2>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            اختاري المزوّد المستخدم في صياغة التبسيط اللغوي المقيد (يُحفظ الاختيار تلقائياً في المتصفح). جميع المزوّدات تلتزم بنفس التعليمات التربوية وقواعد السلامة، ولا يحدث انتقال تلقائي بين المزوّدات عند الفشل.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {/* Google Gemini Option (Default) */}
+          <button
+            type="button"
+            onClick={() => handleSelectAIProvider('gemini')}
+            className={`p-4 rounded-xl border-2 text-right flex flex-col justify-between gap-2 calm-transition ${
+              aiProviderConfig.provider === 'gemini'
+                ? 'bg-[#D8E2DC]/70 border-[#1D3557]'
+                : 'bg-[#F7F9F9] border-slate-200 hover:bg-[#D8E2DC]/30'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-bold text-sm text-[#1D3557]">Google Gemini</span>
+              {aiProviderConfig.provider === 'gemini' && (
+                <span className="text-xs font-bold text-emerald-800">✓ مفعل حالياً</span>
+              )}
+            </div>
+            <p className="text-xs text-slate-600">
+              الاختيار الافتراضي للتطبيق مع ضبط مستوى التفكير المنخفض لسرعة الاستجابة.
+            </p>
+            <span className="text-[11px] text-slate-500 font-mono-num">
+              Model: {DEFAULT_GEMINI_MODEL}
+            </span>
+          </button>
+
+          {/* Anthropic Claude Option */}
+          <button
+            type="button"
+            onClick={() => handleSelectAIProvider('claude')}
+            className={`p-4 rounded-xl border-2 text-right flex flex-col justify-between gap-2 calm-transition ${
+              aiProviderConfig.provider === 'claude'
+                ? 'bg-[#D8E2DC]/70 border-[#1D3557]'
+                : 'bg-[#F7F9F9] border-slate-200 hover:bg-[#D8E2DC]/30'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-bold text-sm text-[#1D3557]">Anthropic Claude</span>
+              {aiProviderConfig.provider === 'claude' && (
+                <span className="text-xs font-bold text-emerald-800">✓ مفعل حالياً</span>
+              )}
+            </div>
+            <p className="text-xs text-slate-600">
+              مزوّد ثانٍ اختياري يعمل عبر الخادم فقط باستخدام مفتاح <span className="font-mono-num">ANTHROPIC_API_KEY</span>.
+            </p>
+            <span className="text-[11px] text-slate-500 font-mono-num">
+              Model:{' '}
+              {aiProviderConfig.provider === 'claude'
+                ? aiProviderConfig.model
+                : DEFAULT_CLAUDE_MODEL}
+            </span>
+          </button>
+        </div>
+
+        {aiProviderConfig.provider === 'claude' && (
+          <div className="rounded-xl border border-[#457B9D]/30 bg-[#F7F9F9] p-4 space-y-3">
+            <div className="text-xs font-bold text-[#1D3557]">
+              اختر نموذج Anthropic Claude:
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {CLAUDE_MODEL_OPTIONS.map((option) => {
+                const isModelSelected = aiProviderConfig.model === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    onClick={() => handleSelectClaudeModel(option.id)}
+                    className={`p-3.5 rounded-xl border-2 text-right flex flex-col gap-1 calm-transition ${
+                      isModelSelected
+                        ? 'bg-white border-[#1D3557]'
+                        : 'bg-white/70 border-slate-200 hover:border-[#457B9D]/60'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-[#1D3557]">{option.name}</span>
+                      {isModelSelected && (
+                        <span className="text-[11px] font-bold text-emerald-800">✓ مختار</span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-600">{option.description}</p>
+                    <span className="text-[11px] text-slate-400 font-mono-num">
+                      {option.id}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11px] text-slate-500">
+              ملاحظة: يُدار مفتاح API داخل إعدادات أسرار الخادم باسم{' '}
+              <span className="font-mono-num font-semibold text-[#1D3557]">ANTHROPIC_API_KEY</span>{' '}
+              ولا يُحفظ في المتصفح مطلقاً.
+            </p>
+          </div>
+        )}
+      </section>
 
       {/* Adaptive Policy Settings Section (Phase 3-C) */}
       <section

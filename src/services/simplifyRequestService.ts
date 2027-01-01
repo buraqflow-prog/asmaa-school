@@ -40,7 +40,117 @@ export const V2_STRATEGY_LABELS_AR: Record<LinguisticStrategyId, string> = {
   binary_choice_phrasing: 'صياغة التخيير الثنائي المباشر (binary_choice_phrasing)',
 };
 
+export type AIProviderId = 'gemini' | 'claude';
+
+export const DEFAULT_AI_PROVIDER: AIProviderId = 'gemini';
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
+export const DEFAULT_CLAUDE_MODEL = 'claude-haiku-5-5';
+
+export const ALLOWED_GEMINI_MODELS = [DEFAULT_GEMINI_MODEL] as const;
+export const ALLOWED_CLAUDE_MODELS = [
+  'claude-haiku-5-5',
+  'claude-sonnet-5-6',
+] as const;
+
+export const CLAUDE_MODEL_OPTIONS: ReadonlyArray<{
+  id: (typeof ALLOWED_CLAUDE_MODELS)[number];
+  name: string;
+  description: string;
+}> = [
+  {
+    id: 'claude-haiku-5-5',
+    name: 'Claude Haiku 5.5',
+    description: 'الاختيار الافتراضي عند تفعيل Claude — سريع وخفيف للتبسيط اللحظي',
+  },
+  {
+    id: 'claude-sonnet-5-6',
+    name: 'Claude Sonnet 5.6',
+    description: 'قدرة لغوية أعلى لصياغات تعليمية دقيقة ومضبوطة',
+  },
+] as const;
+
+export const AI_PROVIDER_STORAGE_KEYS = {
+  provider: 'ASMAE_AI_PROVIDER',
+  model: 'ASMAE_AI_MODEL',
+} as const;
+
+export interface AIProviderConfig {
+  provider: AIProviderId;
+  model: string;
+}
+
+export function normalizeAIProviderConfig(input?: {
+  provider?: unknown;
+  model?: unknown;
+}): AIProviderConfig {
+  const rawProvider = input?.provider;
+  const rawModel = typeof input?.model === 'string' ? input.model.trim() : '';
+
+  if (rawProvider === 'claude') {
+    const validClaudeModel = (ALLOWED_CLAUDE_MODELS as readonly string[]).includes(rawModel)
+      ? rawModel
+      : DEFAULT_CLAUDE_MODEL;
+    return {
+      provider: 'claude',
+      model: validClaudeModel,
+    };
+  }
+
+  return {
+    provider: DEFAULT_AI_PROVIDER,
+    model: DEFAULT_GEMINI_MODEL,
+  };
+}
+
+export function getSavedAIProviderConfig(): AIProviderConfig {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return {
+      provider: DEFAULT_AI_PROVIDER,
+      model: DEFAULT_GEMINI_MODEL,
+    };
+  }
+  try {
+    const savedProvider = window.localStorage.getItem(AI_PROVIDER_STORAGE_KEYS.provider);
+    const savedModel = window.localStorage.getItem(AI_PROVIDER_STORAGE_KEYS.model);
+    return normalizeAIProviderConfig({
+      provider: savedProvider,
+      model: savedModel,
+    });
+  } catch {
+    return {
+      provider: DEFAULT_AI_PROVIDER,
+      model: DEFAULT_GEMINI_MODEL,
+    };
+  }
+}
+
+export function saveAIProviderConfig(config: AIProviderConfig): AIProviderConfig {
+  const normalized = normalizeAIProviderConfig(config);
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      window.localStorage.setItem(AI_PROVIDER_STORAGE_KEYS.provider, normalized.provider);
+      window.localStorage.setItem(AI_PROVIDER_STORAGE_KEYS.model, normalized.model);
+    } catch {
+      // Ignore storage quota / access errors
+    }
+  }
+  return normalized;
+}
+
+export function getAIProviderDisplayLabel(
+  provider: AIProviderId,
+  model?: string
+): string {
+  if (provider === 'claude') {
+    const resolvedModel = model || DEFAULT_CLAUDE_MODEL;
+    return `Anthropic Claude (${resolvedModel})`;
+  }
+  return `Google Gemini (${model || DEFAULT_GEMINI_MODEL})`;
+}
+
 export interface V2SimplifyRequestPayload {
+  provider: AIProviderId;
+  model: string;
   activityId: ActivityId;
   variation: string;
   stepId: number;
@@ -198,6 +308,7 @@ export function buildConstrainedSimplifyPayload(params: {
   attemptIndex: number;
   previousPrompts: readonly string[];
   activeSessionPolicy: Pick<AdaptivePolicyConfig, 'allowRhythmicClozeForNonVerbal'>;
+  providerConfig?: AIProviderConfig;
 }): BuildV2SimplifyPayloadResult {
   if (
     !params.child ||
@@ -233,7 +344,13 @@ export function buildConstrainedSimplifyPayload(params: {
     allowRhythmicClozeForNonVerbal,
   });
 
+  const resolvedProvider = normalizeAIProviderConfig(
+    params.providerConfig ?? getSavedAIProviderConfig()
+  );
+
   const payload: V2SimplifyRequestPayload = {
+    provider: resolvedProvider.provider,
+    model: resolvedProvider.model,
     activityId: params.activityId,
     variation: params.variation,
     stepId: params.step.step_id,
@@ -274,6 +391,10 @@ export function resolveV2SimplifyResponse(params: {
     simplifiedPrompt?: unknown;
     linguisticChangeNote?: unknown;
     source?: unknown;
+    provider?: unknown;
+    model?: unknown;
+    fallbackReason?: unknown;
+    message?: unknown;
   };
   historyToBlock: readonly string[];
   fallbackPrompt: string;
@@ -287,7 +408,31 @@ export function resolveV2SimplifyResponse(params: {
   finalSource: PromptSource;
   finalStatus: SystemEventRecord['model_status'];
   usedLocalFallback: boolean;
+  provider?: AIProviderId;
+  model?: string;
+  fallbackReason?: string;
+  serverMessage?: string;
 } {
+  const provider: AIProviderId | undefined =
+    params.data.provider === 'claude'
+      ? 'claude'
+      : params.data.provider === 'gemini'
+      ? 'gemini'
+      : undefined;
+  const model =
+    typeof params.data.model === 'string' && params.data.model.trim().length > 0
+      ? params.data.model.trim()
+      : undefined;
+  const fallbackReason =
+    typeof params.data.fallbackReason === 'string' &&
+    params.data.fallbackReason.trim().length > 0
+      ? params.data.fallbackReason.trim()
+      : undefined;
+  const serverMessage =
+    typeof params.data.message === 'string' && params.data.message.trim().length > 0
+      ? params.data.message.trim()
+      : undefined;
+
   const candidateText =
     typeof params.data.simplifiedPrompt === 'string'
       ? params.data.simplifiedPrompt.trim()
@@ -314,22 +459,30 @@ export function resolveV2SimplifyResponse(params: {
       finalSource: 'fallback_safe',
       finalStatus: !clientValidation.valid ? 'rejected_by_filter' : 'fallback_used',
       usedLocalFallback: true,
+      provider,
+      model,
+      fallbackReason,
+      serverMessage,
     };
   }
 
-  const isRuleCheckedGemini =
+  const isRuleCheckedGenerated =
     params.data.source === 'gemini_generated_rule_checked';
 
   return {
     finalPrompt: clientValidation.cleanedText,
     finalNote: candidateNote,
     finalLabel: params.selectedStrategyLabel,
-    finalSource: isRuleCheckedGemini
+    finalSource: isRuleCheckedGenerated
       ? 'gemini_generated_rule_checked'
       : 'fallback_safe',
-    finalStatus: isRuleCheckedGemini
+    finalStatus: isRuleCheckedGenerated
       ? 'gemini_generated_rule_checked'
       : 'fallback_used',
     usedLocalFallback: false,
+    provider,
+    model,
+    fallbackReason,
+    serverMessage,
   };
 }
