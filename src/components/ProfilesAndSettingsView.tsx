@@ -25,12 +25,14 @@ import {
   speechService,
 } from '../services/speech';
 import {
+  AIProviderAvailability,
   AIProviderConfig,
+  CLAUDE_KEY_MISSING_SELECTION_ALERT_AR,
   CLAUDE_MODEL_OPTIONS,
   DEFAULT_CLAUDE_MODEL,
   DEFAULT_GEMINI_MODEL,
   getSavedAIProviderConfig,
-  saveAIProviderConfig,
+  selectAIProviderConfigWithAvailability,
 } from '../services/simplifyRequestService';
 import {
   UserPlus,
@@ -69,6 +71,11 @@ interface ProfilesAndSettingsViewProps {
     draft: AdaptivePolicyDraft
   ) => SavePolicyResponse | Promise<SavePolicyResponse>;
   activeSessionPolicyVersion?: string;
+  aiProviderConfig?: AIProviderConfig;
+  aiProviderAvailability?: AIProviderAvailability | null;
+  onChangeAIProviderConfig?: (
+    next: AIProviderConfig
+  ) => { ok: true; config: AIProviderConfig } | { ok: false; error: string };
 }
 
 const AVATAR_SYMBOLS = ['🌟', '🌿', '🌊', '☀️', '🦋', '🍀', '🌙', '🌈'];
@@ -104,6 +111,9 @@ export const ProfilesAndSettingsView: React.FC<ProfilesAndSettingsViewProps> = (
   policyConfig,
   onSavePolicyConfig,
   activeSessionPolicyVersion,
+  aiProviderConfig: controlledAiProviderConfig,
+  aiProviderAvailability = null,
+  onChangeAIProviderConfig,
 }) => {
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingChildId, setEditingChildId] = useState<string | null>(null);
@@ -208,10 +218,33 @@ export const ProfilesAndSettingsView: React.FC<ProfilesAndSettingsViewProps> = (
     return DEFAULT_VOICE_ID;
   });
 
-  // AI Provider Selection State (persisted in localStorage; Gemini is default)
-  const [aiProviderConfig, setAiProviderConfig] = useState<AIProviderConfig>(() =>
+  // AI Provider Selection State (synced with classroom switcher via props when provided)
+  const [internalAiProviderConfig, setInternalAiProviderConfig] = useState<AIProviderConfig>(() =>
     getSavedAIProviderConfig()
   );
+  const [aiProviderFeedback, setAiProviderFeedback] = useState<string | null>(null);
+  const aiProviderConfig = controlledAiProviderConfig ?? internalAiProviderConfig;
+  const isClaudeAvailable = aiProviderAvailability?.claudeConfigured === true;
+
+  const applyAIProviderChange = (next: AIProviderConfig) => {
+    if (onChangeAIProviderConfig) {
+      const result = onChangeAIProviderConfig(next);
+      if (!result.ok) {
+        setAiProviderFeedback(result.error || CLAUDE_KEY_MISSING_SELECTION_ALERT_AR);
+        return;
+      }
+      setAiProviderFeedback(null);
+      return;
+    }
+
+    const result = selectAIProviderConfigWithAvailability(next, aiProviderAvailability);
+    if (!result.ok) {
+      setAiProviderFeedback(result.error);
+      return;
+    }
+    setInternalAiProviderConfig(result.config);
+    setAiProviderFeedback(null);
+  };
 
   const handleSelectAIProvider = (provider: AIProviderConfig['provider']) => {
     const nextModel =
@@ -220,13 +253,11 @@ export const ProfilesAndSettingsView: React.FC<ProfilesAndSettingsViewProps> = (
           ? aiProviderConfig.model
           : DEFAULT_CLAUDE_MODEL
         : DEFAULT_GEMINI_MODEL;
-    const saved = saveAIProviderConfig({ provider, model: nextModel });
-    setAiProviderConfig(saved);
+    applyAIProviderChange({ provider, model: nextModel });
   };
 
   const handleSelectClaudeModel = (modelId: (typeof CLAUDE_MODEL_OPTIONS)[number]['id']) => {
-    const saved = saveAIProviderConfig({ provider: 'claude', model: modelId });
-    setAiProviderConfig(saved);
+    applyAIProviderChange({ provider: 'claude', model: modelId });
   };
 
   const [showAdvancedTools, setShowAdvancedTools] = useState(false);
@@ -670,18 +701,23 @@ export const ProfilesAndSettingsView: React.FC<ProfilesAndSettingsViewProps> = (
           {/* Anthropic Claude Option */}
           <button
             type="button"
+            aria-disabled={!isClaudeAvailable}
             onClick={() => handleSelectAIProvider('claude')}
             className={`p-4 rounded-xl border-2 text-right flex flex-col justify-between gap-2 calm-transition ${
               aiProviderConfig.provider === 'claude'
                 ? 'bg-[#D8E2DC]/70 border-[#1D3557]'
+                : !isClaudeAvailable
+                ? 'bg-slate-50 border-slate-200 opacity-80 hover:border-amber-400'
                 : 'bg-[#F7F9F9] border-slate-200 hover:bg-[#D8E2DC]/30'
             }`}
           >
             <div className="flex items-center justify-between gap-2">
               <span className="font-bold text-sm text-[#1D3557]">Anthropic Claude</span>
-              {aiProviderConfig.provider === 'claude' && (
+              {aiProviderConfig.provider === 'claude' ? (
                 <span className="text-xs font-bold text-emerald-800">✓ مفعل حالياً</span>
-              )}
+              ) : !isClaudeAvailable ? (
+                <span className="text-[11px] font-bold text-amber-800">مفتاح غير مضبوط</span>
+              ) : null}
             </div>
             <p className="text-xs text-slate-600">
               مزوّد ثانٍ اختياري يعمل عبر الخادم فقط باستخدام مفتاح <span className="font-mono-num">ANTHROPIC_API_KEY</span>.
@@ -695,6 +731,16 @@ export const ProfilesAndSettingsView: React.FC<ProfilesAndSettingsViewProps> = (
           </button>
         </div>
 
+        {(aiProviderFeedback || (!isClaudeAvailable && aiProviderConfig.provider === 'claude')) && (
+          <div
+            role="alert"
+            className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-bold text-amber-950 flex items-start gap-2"
+          >
+            <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+            <span>{aiProviderFeedback || CLAUDE_KEY_MISSING_SELECTION_ALERT_AR}</span>
+          </div>
+        )}
+
         {aiProviderConfig.provider === 'claude' && (
           <div className="rounded-xl border border-[#457B9D]/30 bg-[#F7F9F9] p-4 space-y-3">
             <div className="text-xs font-bold text-[#1D3557]">
@@ -707,10 +753,13 @@ export const ProfilesAndSettingsView: React.FC<ProfilesAndSettingsViewProps> = (
                   <button
                     key={option.id}
                     type="button"
+                    aria-disabled={!isClaudeAvailable}
                     onClick={() => handleSelectClaudeModel(option.id)}
                     className={`p-3.5 rounded-xl border-2 text-right flex flex-col gap-1 calm-transition ${
                       isModelSelected
                         ? 'bg-white border-[#1D3557]'
+                        : !isClaudeAvailable
+                        ? 'bg-slate-50 border-slate-200 opacity-75'
                         : 'bg-white/70 border-slate-200 hover:border-[#457B9D]/60'
                     }`}
                   >

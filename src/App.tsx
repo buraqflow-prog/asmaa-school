@@ -45,10 +45,19 @@ import {
   validateAdaptivePolicyInput,
 } from './services/policySettingsService';
 import {
+  AIProviderAvailability,
+  AIProviderConfig,
+  AI_PROVIDER_STORAGE_KEYS,
+  CLAUDE_KEY_MISSING_SELECTION_ALERT_AR,
+  CLAUDE_MODEL_OPTIONS,
+  DEFAULT_GEMINI_MODEL,
   buildConstrainedSimplifyPayload,
+  getAIModelShortLabel,
   getAIProviderDisplayLabel,
   getSavedAIProviderConfig,
+  normalizeAIProviderConfig,
   resolveV2SimplifyResponse,
+  selectAIProviderConfigWithAvailability,
   validateChildLevelForSimplify,
 } from './services/simplifyRequestService';
 import { AsmaeAvatar } from './components/AsmaeAvatar';
@@ -64,6 +73,9 @@ import {
   Eye,
   RotateCcw,
   Gauge,
+  ChevronDown,
+  Check,
+  AlertTriangle,
 } from 'lucide-react';
 
 type ActiveScreen = 'classroom' | 'children' | 'reports';
@@ -156,6 +168,16 @@ export default function App() {
   const [isSimplifying, setIsSimplifying] = useState<boolean>(false);
   const [statusToast, setStatusToast] = useState<string | null>(null);
 
+  // Active AI Provider & Model State (synced between classroom switcher and Settings)
+  const [aiProviderConfig, setAiProviderConfig] = useState<AIProviderConfig>(() =>
+    getSavedAIProviderConfig()
+  );
+  const [aiProviderAvailability, setAiProviderAvailability] =
+    useState<AIProviderAvailability | null>(null);
+  const [isModelPickerOpen, setIsModelPickerOpen] = useState<boolean>(false);
+  const [modelPickerError, setModelPickerError] = useState<string | null>(null);
+  const modelPickerRef = useRef<HTMLDivElement | null>(null);
+
   // Silent Reference Wait Timer
   const [waitElapsedSec, setWaitElapsedSec] = useState<number>(0);
   const waitIntervalRef = useRef<number | null>(null);
@@ -246,6 +268,100 @@ export default function App() {
       cancelled = true;
     };
   }, [activeScreen]);
+
+  // Fetch server-side AI provider availability (booleans only, never keys)
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/ai-providers/status');
+        if (!res.ok) return;
+        const data = (await res.json()) as Partial<AIProviderAvailability>;
+        if (!cancelled) {
+          setAiProviderAvailability({
+            geminiConfigured: data.geminiConfigured === true,
+            claudeConfigured: data.claudeConfigured === true,
+          });
+        }
+      } catch {
+        if (!cancelled) {
+          setAiProviderAvailability({
+            geminiConfigured: true,
+            claudeConfigured: false,
+          });
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeScreen, isModelPickerOpen]);
+
+  // Keep selected AI provider synchronized across browser tabs
+  useEffect(() => {
+    const handleStorage = (event: StorageEvent) => {
+      if (
+        event.key === AI_PROVIDER_STORAGE_KEYS.provider ||
+        event.key === AI_PROVIDER_STORAGE_KEYS.model
+      ) {
+        setAiProviderConfig(getSavedAIProviderConfig());
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
+
+  // Close classroom model picker popover on outside click or Escape
+  useEffect(() => {
+    if (!isModelPickerOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        modelPickerRef.current &&
+        !modelPickerRef.current.contains(event.target as Node)
+      ) {
+        setIsModelPickerOpen(false);
+        setModelPickerError(null);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsModelPickerOpen(false);
+        setModelPickerError(null);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isModelPickerOpen]);
+
+  const handleChangeAIProviderConfig = (
+    next: AIProviderConfig
+  ): { ok: true; config: AIProviderConfig } | { ok: false; error: string } => {
+    const result = selectAIProviderConfigWithAvailability(
+      next,
+      aiProviderAvailability
+    );
+    if (!result.ok) {
+      setModelPickerError(result.error);
+      setStatusToast(`⚠️ ${result.error}`);
+      return result;
+    }
+    setAiProviderConfig(result.config);
+    setModelPickerError(null);
+    return result;
+  };
+
+  const handleSelectModelFromClassroom = (next: AIProviderConfig) => {
+    const result = handleChangeAIProviderConfig(next);
+    if (!result.ok) return;
+    setIsModelPickerOpen(false);
+    setStatusToast(
+      `تم تفعيل ${getAIModelShortLabel(result.config)} لطلب التبسيط القادم.`
+    );
+  };
 
   // Reload all Adaptive Traces when opening the reports screen (with cancellation guard)
   const reportsLoadIdRef = useRef<number>(0);
@@ -529,7 +645,7 @@ export default function App() {
     };
 
     try {
-      const selectedProviderConfig = getSavedAIProviderConfig();
+      const selectedProviderConfig = normalizeAIProviderConfig(aiProviderConfig);
       const built = buildConstrainedSimplifyPayload({
         activityId: selectedActivityId,
         variation: selectedVariationId,
@@ -1299,22 +1415,167 @@ export default function App() {
                   </p>
                 </button>
 
-                {/* 2. ✨ تبسيط لغوي (Gemini 3.8 Flash) وفق منهج TEACCH & PECS */}
-                <button
-                  type="button"
-                  onClick={handleSimplifyWithGemini}
-                  disabled={isSimplifying}
-                  className="p-4 rounded-2xl border-2 border-[#457B9D] bg-[#EBF5FB]/60 hover:bg-[#EBF5FB] text-right flex flex-col justify-between gap-2 calm-transition"
-                >
-                  <div className="text-base font-bold text-[#1D3557]">
-                    {isSimplifying
-                      ? '⏳ جاري التوليد التكيفي...'
-                      : `✨ تبسيط بالذكاء الاصطناعي (الآلية ${(simplifyAttemptIndex % 5) + 1}/5)`}
+                {/* 2. ✨ تبسيط لغوي وفق منهج TEACCH & PECS + زر تغيير النموذج المباشر */}
+                <div className="relative flex flex-col gap-2" ref={modelPickerRef}>
+                  <div className="p-4 rounded-2xl border-2 border-[#457B9D] bg-[#EBF5FB]/60 flex flex-col justify-between gap-2.5 h-full calm-transition">
+                    <button
+                      type="button"
+                      onClick={handleSimplifyWithGemini}
+                      disabled={isSimplifying}
+                      className="text-right flex flex-col gap-1.5 rounded-xl hover:bg-[#EBF5FB] -m-1 p-1 calm-transition disabled:opacity-60"
+                    >
+                      <div className="text-base font-bold text-[#1D3557]">
+                        {isSimplifying
+                          ? '⏳ جاري التوليد التكيفي...'
+                          : `✨ تبسيط بالذكاء الاصطناعي (الآلية ${(simplifyAttemptIndex % 5) + 1}/5)`}
+                      </div>
+                      <p className="text-xs text-slate-600 leading-relaxed">
+                        توليد ديناميكي غير مكرر عبر{' '}
+                        <span className="font-bold text-[#1D3557]">
+                          {getAIModelShortLabel(aiProviderConfig)}
+                        </span>{' '}
+                        للمستوى ({currentChild?.language_level || 1}) مع شرح الأساس العلمي.
+                      </p>
+                    </button>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#457B9D]/20">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#1D3557] bg-white/90 border border-[#457B9D]/30 px-2.5 py-1 rounded-lg">
+                        <span className="w-2 h-2 rounded-full bg-emerald-500" aria-hidden="true" />
+                        <span>{getAIModelShortLabel(aiProviderConfig)}</span>
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsModelPickerOpen((prev) => !prev);
+                          setModelPickerError(null);
+                        }}
+                        aria-haspopup="listbox"
+                        aria-expanded={isModelPickerOpen}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#457B9D]/40 bg-white hover:bg-[#1D3557] hover:text-white text-xs font-bold text-[#1D3557] calm-transition"
+                      >
+                        <span>تغيير النموذج</span>
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 calm-transition ${
+                            isModelPickerOpen ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
+                    </div>
                   </div>
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    توليد ديناميكي غير مكرر عبر Gemini للمستوى ({currentChild?.language_level || 1}) مع شرح الأساس العلمي.
-                  </p>
-                </button>
+
+                  {isModelPickerOpen && (
+                    <div
+                      role="listbox"
+                      aria-label="اختيار نموذج الذكاء الاصطناعي للتبسيط"
+                      className="absolute left-0 right-0 sm:left-auto sm:w-80 top-full mt-2 z-40 rounded-2xl border border-slate-200 bg-white shadow-xl p-3 space-y-3 text-right"
+                    >
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-bold text-slate-500 px-1">
+                          Google Gemini
+                        </div>
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected={aiProviderConfig.provider === 'gemini'}
+                          onClick={() =>
+                            handleSelectModelFromClassroom({
+                              provider: 'gemini',
+                              model: DEFAULT_GEMINI_MODEL,
+                            })
+                          }
+                          className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border text-right calm-transition ${
+                            aiProviderConfig.provider === 'gemini'
+                              ? 'border-[#457B9D] bg-[#EBF5FB] text-[#1D3557]'
+                              : 'border-slate-200 hover:border-[#457B9D]/60 hover:bg-slate-50 text-slate-700'
+                          }`}
+                        >
+                          <div>
+                            <div className="text-sm font-bold">Gemini Flash</div>
+                            <div className="text-[11px] text-slate-500 font-mono">
+                              {DEFAULT_GEMINI_MODEL}
+                            </div>
+                          </div>
+                          {aiProviderConfig.provider === 'gemini' && (
+                            <Check className="w-4 h-4 text-[#457B9D] shrink-0" />
+                          )}
+                        </button>
+                      </div>
+
+                      <div className="space-y-1.5 pt-2 border-t border-slate-100">
+                        <div className="flex items-center justify-between px-1">
+                          <span className="text-[11px] font-bold text-slate-500">
+                            Anthropic Claude
+                          </span>
+                          {aiProviderAvailability?.claudeConfigured !== true && (
+                            <span className="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md">
+                              غير مضبوط
+                            </span>
+                          )}
+                        </div>
+
+                        {CLAUDE_MODEL_OPTIONS.map((option) => {
+                          const isSelected =
+                            aiProviderConfig.provider === 'claude' &&
+                            aiProviderConfig.model === option.id;
+                          const claudeConfigured =
+                            aiProviderAvailability?.claudeConfigured === true;
+                          const shortLabel = getAIModelShortLabel({
+                            provider: 'claude',
+                            model: option.id,
+                          });
+
+                          return (
+                            <button
+                              key={option.id}
+                              type="button"
+                              role="option"
+                              aria-selected={isSelected}
+                              aria-disabled={!claudeConfigured}
+                              onClick={() =>
+                                handleSelectModelFromClassroom({
+                                  provider: 'claude',
+                                  model: option.id,
+                                })
+                              }
+                              className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border text-right calm-transition ${
+                                !claudeConfigured
+                                  ? 'border-amber-200/80 bg-amber-50/40 text-slate-500 cursor-not-allowed'
+                                  : isSelected
+                                  ? 'border-[#457B9D] bg-[#EBF5FB] text-[#1D3557]'
+                                  : 'border-slate-200 hover:border-[#457B9D]/60 hover:bg-slate-50 text-slate-700'
+                              }`}
+                            >
+                              <div>
+                                <div className="text-sm font-bold">{shortLabel}</div>
+                                <div className="text-[11px] text-slate-500 font-mono">
+                                  {option.id}
+                                </div>
+                              </div>
+                              {isSelected && (
+                                <Check className="w-4 h-4 text-[#457B9D] shrink-0" />
+                              )}
+                            </button>
+                          );
+                        })}
+
+                        {(modelPickerError ||
+                          aiProviderAvailability?.claudeConfigured !== true) && (
+                          <div
+                            role="alert"
+                            className="flex items-start gap-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900 leading-relaxed"
+                          >
+                            <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" />
+                            <span>
+                              {modelPickerError ||
+                                CLAUDE_KEY_MISSING_SELECTION_ALERT_AR}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
 
                 {/* 3. 📝 تسجيل كيف تفاعل الطفل */}
                 <button
@@ -1402,6 +1663,9 @@ export default function App() {
             childrenList={childrenList}
             policyConfig={savedPolicyConfig}
             activeSessionPolicyVersion={activeSessionPolicy.policy_version}
+            aiProviderConfig={aiProviderConfig}
+            aiProviderAvailability={aiProviderAvailability}
+            onChangeAIProviderConfig={handleChangeAIProviderConfig}
             onSavePolicyConfig={(draft: AdaptivePolicyDraft) => {
               const validation = validateAdaptivePolicyInput(
                 draft as unknown as Record<string, unknown>

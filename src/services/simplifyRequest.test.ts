@@ -4,16 +4,19 @@ import { ACTIVITIES_CURRICULUM } from '../data/curriculum';
 import { ChildProfile, StepDefinition } from '../types';
 import {
   AI_PROVIDER_STORAGE_KEYS,
+  CLAUDE_KEY_MISSING_SELECTION_ALERT_AR,
   CLAUDE_MODEL_OPTIONS,
   DEFAULT_AI_PROVIDER,
   DEFAULT_CLAUDE_MODEL,
   DEFAULT_GEMINI_MODEL,
   INVALID_CHILD_FOR_SIMPLIFY_MESSAGE_AR,
   buildConstrainedSimplifyPayload,
+  getAIModelShortLabel,
   getSavedAIProviderConfig,
   normalizeAIProviderConfig,
   resolveV2SimplifyResponse,
   saveAIProviderConfig,
+  selectAIProviderConfigWithAvailability,
   selectDeterministicV2Strategy,
   validateChildLevelForSimplify,
 } from './simplifyRequestService';
@@ -677,6 +680,148 @@ async function runTests() {
           settingsSrc.includes('محرك التبسيط اللغوي — AI Provider') &&
           settingsSrc.includes('CLAUDE_MODEL_OPTIONS'),
         'ProfilesAndSettingsView must render the AI Provider section with Haiku 5.5 and Sonnet 5.6'
+      );
+    }
+  );
+
+  // 10. Classroom direct model switcher: labels, routing, persistence, sync, and missing-key block
+  await testCase(
+    '10. Classroom model switcher maps short labels, updates next payload immediately, persists in localStorage, stays synced with Settings, and blocks Claude when key is missing',
+    async () => {
+      // Short labels required in classroom UI
+      assertCondition(
+        getAIModelShortLabel({ provider: 'gemini', model: 'gemini-3.8-flash' }) ===
+          'Gemini Flash' &&
+          getAIModelShortLabel({ provider: 'claude', model: 'claude-haiku-5-5' }) ===
+            'Claude Haiku' &&
+          getAIModelShortLabel({ provider: 'claude', model: 'claude-sonnet-5-6' }) ===
+            'Claude Sonnet',
+        'Short labels must be Gemini Flash, Claude Haiku, and Claude Sonnet'
+      );
+
+      const store = new Map<string, string>();
+      const prevWindow = (globalThis as { window?: unknown }).window;
+      (globalThis as { window?: unknown }).window = {
+        localStorage: {
+          getItem: (k: string) => store.get(k) ?? null,
+          setItem: (k: string, v: string) => {
+            store.set(k, v);
+          },
+        },
+      };
+
+      try {
+        // Default on first open is Gemini
+        let activeConfig = getSavedAIProviderConfig();
+        assertCondition(
+          activeConfig.provider === 'gemini' && activeConfig.model === DEFAULT_GEMINI_MODEL,
+          'First open must default to Gemini Flash'
+        );
+
+        // Blocking Claude when claudeConfigured is false leaves Gemini active & persisted
+        const blockedHaiku = selectAIProviderConfigWithAvailability(
+          { provider: 'claude', model: 'claude-haiku-5-5' },
+          { geminiConfigured: true, claudeConfigured: false }
+        );
+        assertCondition(
+          blockedHaiku.ok === false &&
+            blockedHaiku.error === CLAUDE_KEY_MISSING_SELECTION_ALERT_AR &&
+            getSavedAIProviderConfig().provider === 'gemini',
+          'Claude must be blocked with a clear Arabic alert when ANTHROPIC_API_KEY is missing'
+        );
+
+        // Also block when availability has not loaded (null)
+        const blockedUnknown = selectAIProviderConfigWithAvailability(
+          { provider: 'claude', model: 'claude-sonnet-5-6' },
+          null
+        );
+        assertCondition(
+          blockedUnknown.ok === false,
+          'Claude must not be activated before server confirms claudeConfigured=true'
+        );
+
+        // When claudeConfigured=true, switch to Claude Haiku -> reflected immediately in next payload
+        const switchedHaiku = selectAIProviderConfigWithAvailability(
+          { provider: 'claude', model: 'claude-haiku-5-5' },
+          { geminiConfigured: true, claudeConfigured: true }
+        );
+        assertCondition(switchedHaiku.ok === true, 'Haiku selection must succeed when configured');
+        if (switchedHaiku.ok) activeConfig = switchedHaiku.config;
+
+        const payloadHaiku = buildConstrainedSimplifyPayload({
+          activityId: 'greeting',
+          variation: GREETING_VARIATION.variationId,
+          step: GREETING_STEP_2,
+          originalPrompt: GREETING_STEP_2.defaultPrompt,
+          child: VERBAL_CHILD,
+          attemptIndex: 0,
+          previousPrompts: [],
+          activeSessionPolicy: { allowRhythmicClozeForNonVerbal: false },
+          providerConfig: activeConfig,
+        });
+        assertCondition(
+          payloadHaiku.ready &&
+            payloadHaiku.payload.provider === 'claude' &&
+            payloadHaiku.payload.model === 'claude-haiku-5-5',
+          'Next simplify payload must immediately use claude-haiku-5-5'
+        );
+
+        // Switch to Claude Sonnet -> persists after reload
+        const switchedSonnet = selectAIProviderConfigWithAvailability(
+          { provider: 'claude', model: 'claude-sonnet-5-6' },
+          { geminiConfigured: true, claudeConfigured: true }
+        );
+        assertCondition(switchedSonnet.ok === true, 'Sonnet selection must succeed when configured');
+        const reloaded = getSavedAIProviderConfig();
+        assertCondition(
+          reloaded.provider === 'claude' && reloaded.model === 'claude-sonnet-5-6',
+          'Claude Sonnet selection must persist in localStorage after reload'
+        );
+
+        // Switch back to Gemini -> next payload uses Gemini
+        const switchedGemini = selectAIProviderConfigWithAvailability(
+          { provider: 'gemini', model: DEFAULT_GEMINI_MODEL },
+          { geminiConfigured: true, claudeConfigured: true }
+        );
+        assertCondition(switchedGemini.ok === true, 'Gemini selection must always succeed');
+        if (switchedGemini.ok) activeConfig = switchedGemini.config;
+        const payloadGemini = buildConstrainedSimplifyPayload({
+          activityId: 'greeting',
+          variation: GREETING_VARIATION.variationId,
+          step: GREETING_STEP_2,
+          originalPrompt: GREETING_STEP_2.defaultPrompt,
+          child: VERBAL_CHILD,
+          attemptIndex: 1,
+          previousPrompts: [],
+          activeSessionPolicy: { allowRhythmicClozeForNonVerbal: false },
+          providerConfig: activeConfig,
+        });
+        assertCondition(
+          payloadGemini.ready &&
+            payloadGemini.payload.provider === 'gemini' &&
+            payloadGemini.payload.model === DEFAULT_GEMINI_MODEL,
+          'Switching back to Gemini must immediately route next payload to gemini-3.8-flash'
+        );
+      } finally {
+        (globalThis as { window?: unknown }).window = prevWindow;
+      }
+
+      // Verify wiring & shared state sync in App.tsx and ProfilesAndSettingsView.tsx
+      const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+      const settingsSrc = fs.readFileSync(
+        path.resolve(process.cwd(), 'src/components/ProfilesAndSettingsView.tsx'),
+        'utf8'
+      );
+      assertCondition(
+        appSrc.includes('تغيير النموذج') &&
+          appSrc.includes('/api/ai-providers/status') &&
+          appSrc.includes('getAIModelShortLabel(aiProviderConfig)') &&
+          appSrc.includes('aiProviderConfig={aiProviderConfig}') &&
+          appSrc.includes('aiProviderAvailability={aiProviderAvailability}') &&
+          appSrc.includes('onChangeAIProviderConfig={handleChangeAIProviderConfig}') &&
+          settingsSrc.includes('aiProviderConfig: controlledAiProviderConfig') &&
+          settingsSrc.includes('onChangeAIProviderConfig'),
+        'App.tsx and ProfilesAndSettingsView.tsx must share synced AI provider state and classroom switcher'
       );
     }
   );

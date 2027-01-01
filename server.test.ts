@@ -1411,6 +1411,54 @@ export async function runPhase2BTests(): Promise<{
         }
       }
     });
+
+    // 35. مسار حالة مزوّدي الذكاء الاصطناعي يعيد قيماً منطقية فقط دون تسريب أي مفتاح
+    await test('35. GET /api/ai-providers/status يعيد geminiConfigured و claudeConfigured فقط دون تسريب أي مفتاح API', async () => {
+      const geminiMock = createMockGeminiClient(() => ({ text: '{}' }));
+      const secretToken = 'sk-ant-status-secret-must-never-leak';
+      const prevAnthropicKey = process.env.ANTHROPIC_API_KEY;
+      process.env.ANTHROPIC_API_KEY = secretToken;
+
+      try {
+        // Case A: Gemini configured, Claude NOT configured
+        setGenAIClientFactoryForTesting(() => geminiMock.client);
+        setAnthropicClientFactoryForTesting(() => null);
+        const resOff = await fetch(`${baseUrl}/api/ai-providers/status`);
+        const dataOff = (await resOff.json()) as Record<string, unknown>;
+        assertCondition(
+          resOff.status === 200 &&
+            dataOff.geminiConfigured === true &&
+            dataOff.claudeConfigured === false &&
+            Object.keys(dataOff).length === 2,
+          `Expected { geminiConfigured: true, claudeConfigured: false }, got ${JSON.stringify(dataOff)}`
+        );
+
+        // Case B: Both configured, verify no secret leaked
+        const claudeMock = createMockAnthropicClient(() => ({
+          content: [{ type: 'text', text: '{}' }],
+        }));
+        setAnthropicClientFactoryForTesting(() => claudeMock.client);
+        const resOn = await fetch(`${baseUrl}/api/ai-providers/status`);
+        const rawText = await resOn.text();
+        const dataOn = JSON.parse(rawText) as Record<string, unknown>;
+        assertCondition(
+          resOn.status === 200 &&
+            dataOn.geminiConfigured === true &&
+            dataOn.claudeConfigured === true &&
+            Object.keys(dataOn).length === 2 &&
+            !rawText.includes(secretToken) &&
+            !rawText.includes('ANTHROPIC_API_KEY') &&
+            !rawText.includes('GEMINI_API_KEY'),
+          `Status endpoint must return only booleans and leak no keys: ${rawText}`
+        );
+      } finally {
+        if (prevAnthropicKey === undefined) {
+          delete process.env.ANTHROPIC_API_KEY;
+        } else {
+          process.env.ANTHROPIC_API_KEY = prevAnthropicKey;
+        }
+      }
+    });
   } finally {
     setGenAIClientFactoryForTesting(null);
     setAnthropicClientFactoryForTesting(null);

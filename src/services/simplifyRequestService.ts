@@ -148,6 +148,50 @@ export function getAIProviderDisplayLabel(
   return `Google Gemini (${model || DEFAULT_GEMINI_MODEL})`;
 }
 
+export interface AIProviderAvailability {
+  geminiConfigured: boolean;
+  claudeConfigured: boolean;
+}
+
+export const CLAUDE_KEY_MISSING_SELECTION_ALERT_AR =
+  'لا يمكن تفعيل Anthropic Claude حالياً لأن مفتاح ANTHROPIC_API_KEY غير مضبوط في إعدادات أسرار الخادم.';
+
+export function getAIModelShortLabel(config: AIProviderConfig): string {
+  if (config.provider === 'claude') {
+    return config.model === 'claude-sonnet-5-6' ? 'Claude Sonnet' : 'Claude Haiku';
+  }
+  return 'Gemini Flash';
+}
+
+export function canSelectAIProviderOption(
+  provider: AIProviderId,
+  availability: AIProviderAvailability | null
+): boolean {
+  if (provider === 'claude') {
+    return availability?.claudeConfigured === true;
+  }
+  return true;
+}
+
+export function selectAIProviderConfigWithAvailability(
+  target: AIProviderConfig,
+  availability: AIProviderAvailability | null
+):
+  | { ok: true; config: AIProviderConfig }
+  | { ok: false; error: string } {
+  const normalized = normalizeAIProviderConfig(target);
+  if (!canSelectAIProviderOption(normalized.provider, availability)) {
+    return {
+      ok: false,
+      error: CLAUDE_KEY_MISSING_SELECTION_ALERT_AR,
+    };
+  }
+  return {
+    ok: true,
+    config: saveAIProviderConfig(normalized),
+  };
+}
+
 export interface V2SimplifyRequestPayload {
   provider: AIProviderId;
   model: string;

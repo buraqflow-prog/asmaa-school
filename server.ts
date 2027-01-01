@@ -1475,6 +1475,20 @@ ${forbiddenPreviousList}
 
 // ==================== API ROUTES ====================
 
+export function getAIProvidersAvailability(): {
+  geminiConfigured: boolean;
+  claudeConfigured: boolean;
+} {
+  return {
+    geminiConfigured: getGenAIClient() !== null,
+    claudeConfigured: getAnthropicClient() !== null,
+  };
+}
+
+app.get('/api/ai-providers/status', (_req, res) => {
+  res.json(getAIProvidersAvailability());
+});
+
 app.post('/api/gemini/simplify', async (req, res) => {
   const body = (req.body || {}) as Record<string, unknown>;
 
